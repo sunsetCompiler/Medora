@@ -1,48 +1,64 @@
 import "server-only";
 
 import Anthropic from "@anthropic-ai/sdk";
-import { heuristicExtract } from "./heuristicExtraction";
+import { heuristicExtract, type HeuristicCandidate } from "./heuristicExtraction";
+import { decodeVisionEnvelope } from "@/lib/ocr/visionEnvelope";
 import type { ExtractedMedicineLine, ExtractedPrescriptionMeta } from "./types";
 
-const SYSTEM_PROMPT = `You read messy OCR output from printed medical prescriptions and extract structured JSON.
+/**
+ * Anthropic's ONLY job here is to fill in structured fields on lines
+ * the heuristic has already identified as candidate medicines. It never
+ * sees the full OCR block, never decides what counts as a medicine, and
+ * is never asked for — or trusted for — the medicine name itself. See
+ * extractMedicinesWithAI() below for how that's enforced structurally,
+ * not just by prompt wording.
+ */
+const FIELD_SYSTEM_PROMPT = `You receive OCR candidate medicine lines from a printed prescription.
 
-Accuracy matters far more than completeness. Only extract lines that are ACTUAL MEDICINES. A prescription with 5 medicines must never produce more than 5 entries — do not turn headings, advice, vitals, or follow-up notes into fake medicines.
+Each line has already been identified by a separate step as a probable medicine line. That decision is final and not yours to make.
 
-Explicitly ignore and never turn into a medicine entry:
-- Doctor name, clinic/hospital name, patient details, date, age, sex
-- Diagnosis notes, vitals (BP, pulse, temperature, weight)
-- General advice not tied to a specific medicine ("drink plenty of fluids", "avoid oily food", "take rest", "complete the course")
-- Follow-up/review instructions ("review after 5 days", "come again next week")
-- Investigation/test orders (blood test, X-ray, scan)
-- Page headers, letterhead text, signatures
+CRITICAL RULES
 
-If you are not confident a line names an actual medicine, leave it out rather than guessing.
+- Do NOT decide whether a line is a medicine.
+- Do NOT invent medicines.
+- Do NOT spell-correct medicine names.
+- Do NOT infer medicine names.
+- Do NOT expand abbreviated medicine names.
+- Do NOT add lines, remove lines, or reorder lines.
+- Do NOT include a medicine name anywhere in your response — only the fields listed below.
 
-The OCR text will contain mistakes. Common OCR misreads for medicine names include:
-- Crocm -> Crocin
-- Aumentin -> Augmentin
-- Levothroxne -> Levothyroxine
-Use your knowledge of real medicine names to correct obvious OCR errors like these when you are confident, but do not invent a medicine that isn't plausibly present in the text.
+For each numbered input line, extract ONLY:
+- dosage (quantity per dose, e.g. "1 tablet", "2 tsp")
+- strength (e.g. "500mg")
+- frequency (e.g. "twice daily", "1-0-1", "BD")
+- duration (e.g. "5 days")
+- instructions (e.g. "after food")
 
-Respond with ONLY a JSON object (no prose, no markdown fences):
-{
-  "medicines": [
-    {
-      "name": string,            // your best-corrected medicine name guess
-      "dosage": string | null,   // e.g. "1 tablet", "5ml"
-      "strength": string | null, // e.g. "650mg"
-      "frequency": string | null,// e.g. "twice daily", "1-0-1"
-      "duration": string | null, // e.g. "5 days"
-      "instructions": string | null, // e.g. "after food"
-      "confidence": number       // 0 to 1, how confident you are this line is a real, correctly-identified medicine
-    }
-  ],
-  "doctorName": string | null,   // only if a doctor's name is clearly printed on the prescription
-  "clinicName": string | null,   // only if a clinic/hospital name is clearly printed
-  "diagnosis": string | null     // only if a diagnosis is explicitly written; do not guess one
-}
+Omit any field that is not clearly present on that line. Never guess.
 
-If no medicines are found, "medicines" should be an empty array. Leave doctorName/clinicName/diagnosis null rather than guessing when they aren't clearly present in the text.`;
+Return JSON only, in exactly this shape:
+{"items": [{"index": 0, "dosage": "...", "strength": "...", "frequency": "...", "duration": "...", "instructions": "..."}]}
+
+"index" must match the number printed in front of each input line. Return exactly one object per input line — never more, never fewer.`;
+
+/**
+ * A separate, narrowly-scoped call for prescription-level metadata only.
+ * This is the one place the full OCR text is still shown to Anthropic —
+ * deliberately, since doctor/clinic/diagnosis lines are rarely also
+ * candidate medicine lines. It carries none of the medicine-hallucination
+ * risk the rest of this file exists to eliminate, because its output is
+ * never treated as a medicine and is never merged into the medicines list.
+ */
+const META_SYSTEM_PROMPT = `You read OCR text from a printed prescription.
+
+Your ONLY job is to extract prescription-level metadata, if clearly present:
+- doctorName
+- clinicName
+- diagnosis
+
+Do NOT list, identify, name, or mention any medicines. Do NOT invent a value you are not confident about — omit the field instead.
+
+Return JSON only, e.g. {"doctorName": "...", "clinicName": "...", "diagnosis": "..."}. Omit any key you can't confidently find.`;
 
 function stripCodeFences(text: string): string {
   const trimmed = text.trim();
@@ -50,77 +66,115 @@ function stripCodeFences(text: string): string {
   return fenced ? fenced[1] : trimmed;
 }
 
-function isValidLine(value: unknown): value is ExtractedMedicineLine {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as { name?: unknown }).name === "string" &&
-    (value as { name: string }).name.trim().length > 0
-  );
+function cleanString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
-function normalizeAIResult(parsed: unknown): ExtractedMedicineLine[] {
-  const medicines = (parsed as { medicines?: unknown })?.medicines;
-  if (!Array.isArray(medicines)) return [];
+/** The only fields Anthropic is ever allowed to contribute — deliberately excludes any name field. */
+interface FieldUpdate {
+  index: number;
+  dosage?: string;
+  strength?: string;
+  duration?: string;
+  frequency?: string;
+  instructions?: string;
+}
 
-  return medicines.filter(isValidLine).map((line) => ({
-    name: line.name.trim(),
-    dosage: line.dosage ?? undefined,
-    strength: line.strength ?? undefined,
-    frequency: line.frequency ?? undefined,
-    duration: line.duration ?? undefined,
-    instructions: line.instructions ?? undefined,
-    confidence:
-      typeof line.confidence === "number"
-        ? Math.min(1, Math.max(0, line.confidence))
-        : 0.7,
-  }));
+function isCandidateIndex(index: unknown, candidateCount: number): index is number {
+  return typeof index === "number" && Number.isInteger(index) && index >= 0 && index < candidateCount;
+}
+
+/**
+ * Parses Anthropic's field response defensively: any item with a
+ * missing/out-of-range index is dropped rather than guessed into place,
+ * and any field that isn't a plain string is dropped rather than
+ * coerced. Anthropic returning too many, too few, or malformed items
+ * never changes how many medicines come out of this file — that count
+ * is fixed entirely by heuristicExtract() before this function is
+ * ever called.
+ */
+function parseFieldUpdates(parsed: unknown, candidateCount: number): Map<number, FieldUpdate> {
+  const items = (parsed as { items?: unknown })?.items;
+  const updates = new Map<number, FieldUpdate>();
+  if (!Array.isArray(items)) return updates;
+
+  for (const raw of items) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const item = raw as Record<string, unknown>;
+    if (!isCandidateIndex(item.index, candidateCount)) continue;
+
+    updates.set(item.index, {
+      index: item.index,
+      dosage: cleanString(item.dosage),
+      strength: cleanString(item.strength),
+      duration: cleanString(item.duration),
+      frequency: cleanString(item.frequency),
+      instructions: cleanString(item.instructions),
+    });
+  }
+
+  return updates;
+}
+
+/** Sends ONLY the candidate lines (never the full OCR block) and asks for structured fields only. */
+async function extractFieldsWithAI(
+  client: Anthropic,
+  model: string,
+  candidates: HeuristicCandidate[]
+): Promise<Map<number, FieldUpdate>> {
+  if (!candidates.length) return new Map();
+
+  const numberedLines = candidates.map((c, i) => `${i}. ${c.originalLine}`).join("\n");
+
+  const response = await client.messages.create({
+    model,
+    max_tokens: 2000,
+    system: FIELD_SYSTEM_PROMPT,
+    messages: [
+      {
+        role: "user",
+        content: `CANDIDATE MEDICINE LINES:\n"""\n${numberedLines}\n"""`,
+      },
+    ],
+  });
+
+  const textBlock = response.content.find(
+    (block): block is Anthropic.TextBlock => block.type === "text"
+  );
+  if (!textBlock) return new Map();
+
+  try {
+    const parsed = JSON.parse(stripCodeFences(textBlock.text));
+    return parseFieldUpdates(parsed, candidates.length);
+  } catch {
+    return new Map();
+  }
 }
 
 function normalizeMeta(parsed: unknown): ExtractedPrescriptionMeta {
   const obj = parsed as Record<string, unknown>;
   return {
-    doctorName: typeof obj?.doctorName === "string" ? obj.doctorName : undefined,
-    clinicName: typeof obj?.clinicName === "string" ? obj.clinicName : undefined,
-    diagnosis: typeof obj?.diagnosis === "string" ? obj.diagnosis : undefined,
+    doctorName: cleanString(obj?.doctorName),
+    clinicName: cleanString(obj?.clinicName),
+    diagnosis: cleanString(obj?.diagnosis),
   };
 }
 
-/**
- * Extracts structured medicine data (and, when clearly present,
- * doctor/clinic/diagnosis metadata) from raw OCR text.
- *
- * Falls back to a local heuristic parser when ANTHROPIC_API_KEY isn't
- * configured, so the upload flow still works end-to-end in local dev
- * without any external calls. Set ANTHROPIC_API_KEY in .env.local to
- * get real AI-tolerant extraction (see .env.local.example). The
- * heuristic fallback never attempts doctor/clinic/diagnosis extraction
- * — that's unreliable with regex, so those fields are simply omitted.
- */
-export async function extractMedicinesWithAI(ocrText: string): Promise<{
-  lines: ExtractedMedicineLine[];
-  usedAI: boolean;
-  meta: ExtractedPrescriptionMeta;
-}> {
-  const trimmed = ocrText.trim();
-  if (!trimmed) return { lines: [], usedAI: false, meta: {} };
-
-  const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) {
-    return { lines: heuristicExtract(trimmed), usedAI: false, meta: {} };
-  }
-
+/** Best-effort metadata extraction. Never populates or influences the medicines list. */
+async function extractMetaWithAI(
+  client: Anthropic,
+  model: string,
+  ocrText: string
+): Promise<ExtractedPrescriptionMeta> {
   try {
-    const client = new Anthropic({ apiKey });
-
     const response = await client.messages.create({
-      model: process.env.ANTHROPIC_MODEL || "claude-sonnet-5",
-      max_tokens: 2000,
-      system: SYSTEM_PROMPT,
+      model,
+      max_tokens: 300,
+      system: META_SYSTEM_PROMPT,
       messages: [
         {
           role: "user",
-          content: `OCR TEXT:\n"""\n${trimmed}\n"""`,
+          content: `OCR TEXT:\n"""\n${ocrText}\n"""`,
         },
       ],
     });
@@ -128,24 +182,128 @@ export async function extractMedicinesWithAI(ocrText: string): Promise<{
     const textBlock = response.content.find(
       (block): block is Anthropic.TextBlock => block.type === "text"
     );
+    if (!textBlock) return {};
 
-    if (!textBlock) {
-      return { lines: heuristicExtract(trimmed), usedAI: false, meta: {} };
-    }
+    return normalizeMeta(JSON.parse(stripCodeFences(textBlock.text)));
+  } catch {
+    return {};
+  }
+}
 
-    const parsed = JSON.parse(stripCodeFences(textBlock.text));
-    const lines = normalizeAIResult(parsed);
-    const meta = normalizeMeta(parsed);
+/** Converts a heuristic candidate straight to the public shape, with no AI involvement at all. */
+function candidateToExtractedLine(candidate: HeuristicCandidate): ExtractedMedicineLine {
+  return {
+    name: candidate.medicineName,
+    dosage: candidate.dosage,
+    strength: candidate.strength,
+    frequency: candidate.frequency,
+    duration: candidate.duration,
+    instructions: candidate.instructions,
+    confidence: candidate.confidence,
+  };
+}
 
-    if (!lines.length) {
-      // AI legitimately found nothing, or returned something we
-      // couldn't parse into any lines — try the heuristic as a safety
-      // net rather than showing the user an empty result.
-      return { lines: heuristicExtract(trimmed), usedAI: true, meta };
-    }
+/**
+ * Extracts structured medicine data (and, when clearly present,
+ * doctor/clinic/diagnosis metadata) from raw OCR text.
+ *
+ * PIPELINE (this order is the whole point of this file):
+ *
+ *   OCR text
+ *     -> split into lines
+ *     -> heuristicExtract() decides which lines are candidate medicines
+ *     -> Anthropic sees ONLY those candidate lines, and ONLY fills in
+ *        dosage / strength / frequency / duration / instructions
+ *     -> the medicine NAME returned here always comes from the
+ *        heuristic candidate (i.e. straight from OCR), never from Anthropic
+ *     -> matching against the medicine database happens elsewhere
+ *        (src/app/api/medicines/search), where OCR spelling mistakes
+ *        get corrected — never here, and never by Anthropic
+ *
+ * Because the candidate list is fixed before Anthropic is ever called,
+ * and Anthropic's response is merged back in by index (any missing,
+ * extra, or malformed item is dropped, never invented or reordered),
+ * this function cannot return more medicine lines than heuristicExtract
+ * found, and can never return a medicine name Anthropic made up.
+ *
+ * Falls back to the heuristic result alone (no AI call at all) when
+ * ANTHROPIC_API_KEY isn't configured, or if the AI call fails for any
+ * reason — the app keeps working end-to-end either way, just without
+ * AI-filled structured fields.
+ *
+ * HANDWRITTEN FALLBACK: if `ocrText` is actually a Vision-result
+ * envelope (see src/lib/ocr/visionEnvelope.ts) — meaning
+ * src/app/api/ocr/extract/route.ts determined Tesseract's output was
+ * unreliable and used an AI Vision model on the original photo instead
+ * — this function returns that envelope's already-structured lines and
+ * meta directly, skipping heuristicExtract() and both Anthropic calls
+ * entirely. Those exist specifically to gate what Anthropic is trusted
+ * for when working from OCR TEXT; a Vision envelope was never OCR
+ * text, and the Vision model already read the medicine names straight
+ * from the image, which is precisely the exception documented in
+ * src/lib/ai/visionExtraction.ts. Every printed prescription still
+ * goes through the exact same heuristic-gated path as always — this
+ * check only ever matches the marker the OCR route itself produces,
+ * never anything an actual OCR read could contain.
+ */
+export async function extractMedicinesWithAI(ocrText: string): Promise<{
+  lines: ExtractedMedicineLine[];
+  usedAI: boolean;
+  meta: ExtractedPrescriptionMeta;
+}> {
+  const visionEnvelope = decodeVisionEnvelope(ocrText);
+  if (visionEnvelope) {
+    // TEMPORARY debug logging for the handwritten-prescription fallback
+    // investigation — remove once the pipeline is confirmed reliable.
+    console.info("[extract-debug] using Vision envelope, lines:", visionEnvelope.lines);
+    return { lines: visionEnvelope.lines, usedAI: true, meta: visionEnvelope.meta };
+  }
 
+  const trimmed = ocrText.trim();
+  if (!trimmed) return { lines: [], usedAI: false, meta: {} };
+
+  // The heuristic ALWAYS runs first and ALONE decides medicine identity.
+  // Anthropic is never shown a line that didn't pass this gate, and
+  // never asked to add to, remove from, or rename this list.
+  const candidates = heuristicExtract(trimmed);
+
+  if (!candidates.length) {
+    return { lines: [], usedAI: false, meta: {} };
+  }
+
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) {
+    return { lines: candidates.map(candidateToExtractedLine), usedAI: false, meta: {} };
+  }
+
+  try {
+    const client = new Anthropic({ apiKey });
+    const model = process.env.ANTHROPIC_MODEL || "claude-sonnet-5";
+
+    const [fieldUpdates, meta] = await Promise.all([
+      extractFieldsWithAI(client, model, candidates),
+      extractMetaWithAI(client, model, trimmed),
+    ]);
+
+    // Merge AI-supplied structured fields onto each heuristic candidate
+    // by index. The medicine name is always candidate.medicineName —
+    // lifted verbatim from OCR — never anything from the AI response.
+    const lines: ExtractedMedicineLine[] = candidates.map((candidate, index) => {
+      const update = fieldUpdates.get(index);
+      return {
+        name: candidate.medicineName,
+        dosage: update?.dosage ?? candidate.dosage,
+        strength: update?.strength ?? candidate.strength,
+        frequency: update?.frequency ?? candidate.frequency,
+        duration: update?.duration ?? candidate.duration,
+        instructions: update?.instructions ?? candidate.instructions,
+        confidence: candidate.confidence,
+      };
+    });
+
+    console.info("[extract-debug] printed pipeline lines:", lines);
     return { lines, usedAI: true, meta };
   } catch {
-    return { lines: heuristicExtract(trimmed), usedAI: false, meta: {} };
+    return { lines: candidates.map(candidateToExtractedLine), usedAI: false, meta: {} };
   }
 }

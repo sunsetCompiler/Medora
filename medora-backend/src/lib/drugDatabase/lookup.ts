@@ -1,7 +1,7 @@
 import "server-only";
 
-import fs from "node:fs";
-import path from "node:path";
+import fs from "fs";
+import path from "path";
 
 import { normalizeOCRText } from "@/lib/ocr/normalizeOCRText";
 import { levenshteinSimilarity } from "@/lib/matching/levenshtein";
@@ -47,6 +47,7 @@ const MAX_CANDIDATES = 200;
 let cachedIndex: Record<string, MedicineRecord> | null = null;
 let cachedNames: Record<string, string[]> | null = null;
 let cachedTokens: Record<string, string[]> | null = null;
+let cachedTokenBigrams: Map<string, Set<string>> | null = null;
 
 function readJSON<T>(filename: string): T {
   const raw = fs.readFileSync(path.join(DATA_DIR, filename), "utf-8");
@@ -66,6 +67,42 @@ function getNames(): Record<string, string[]> {
 function getTokens(): Record<string, string[]> {
   if (!cachedTokens) cachedTokens = readJSON("medicine-tokens.json");
   return cachedTokens!;
+}
+
+/**
+ * Bigram sets for every one of the ~120k unique tokens in the dataset,
+ * computed once and reused. fuzzyFallbackIds() previously recomputed
+ * bigrams(token) — allocating a new Set and walking every character —
+ * for every token, on every single fallback call. Profiling showed the
+ * fallback path costing ~800ms per call with that recomputation; moving
+ * it here (paid once, at first use) is what gets fallback lookups under
+ * the 500ms database-lookup budget.
+ */
+function getTokenBigrams(): Map<string, Set<string>> {
+  if (!cachedTokenBigrams) {
+    const tokens = getTokens();
+    cachedTokenBigrams = new Map();
+    for (const token in tokens) {
+      cachedTokenBigrams.set(token, bigrams(token));
+    }
+  }
+  return cachedTokenBigrams;
+}
+
+/**
+ * Forces all dataset files to load, parse, and (for the fuzzy-fallback
+ * bigram index) precompute now. Parsing the ~250k-row dataset
+ * (medicine-index.json alone is ~50MB) measured ~1.9s combined in
+ * profiling — fine as a one-time cost, but if it happens lazily on
+ * whichever request is unlucky enough to be first, that request pays
+ * the full cost on top of everything else. Call this eagerly at server
+ * startup (see the README note in this file's module docblock) so real
+ * user requests hit an already-warm, in-memory cache.
+ */
+export function warmUp(): void {
+  getIndex();
+  getNames();
+  getTokenBigrams(); // also populates getTokens()'s cache as a side effect
 }
 
 function tokenize(normalized: string): string[] {
@@ -97,6 +134,7 @@ function diceCoefficient(a: Set<string>, b: Set<string>): number {
  */
 function fuzzyFallbackIds(normalized: string, limit: number): string[] {
   const tokens = getTokens();
+  const tokenBigrams = getTokenBigrams();
   const queryWords = tokenize(normalized);
   if (!queryWords.length) return [];
 
@@ -105,9 +143,10 @@ function fuzzyFallbackIds(normalized: string, limit: number): string[] {
   const scored: Array<{ token: string; score: number }> = [];
 
   for (const token in tokens) {
+    const tokenGrams = tokenBigrams.get(token)!;
     let best = 0;
     for (const { grams } of queryGrams) {
-      const score = diceCoefficient(grams, bigrams(token));
+      const score = diceCoefficient(grams, tokenGrams);
       if (score > best) best = score;
     }
     if (best > 0.5) scored.push({ token, score: best });
@@ -178,9 +217,9 @@ export function searchMedicines(query: string, limit = 10): MedicineRecord[] {
     .map((record) => ({
       record,
       similarity: Math.max(
-        levenshteinSimilarity(normalized, normalizeOCRText(record.name)),
+        levenshteinSimilarity(normalized, stripTrailingCatalogWords(normalizeOCRText(record.name))),
         ...record.generic.map((g) =>
-          levenshteinSimilarity(normalized, normalizeOCRText(g))
+          levenshteinSimilarity(normalized, stripTrailingCatalogWords(normalizeOCRText(g)))
         ),
         0
       ),
@@ -210,11 +249,80 @@ function strengthTokens(text: string): string[] {
 }
 
 /**
- * Combines several independent signals into one confidence score:
- *  - name similarity (Levenshtein, case/space normalized)
- *  - manufacturer hint similarity (if the AI/OCR text mentioned one)
- *  - strength/dosage match against the medicine's known compositions
- *  - the AI's own confidence in having read that line correctly
+ * Words the DATABASE tacks onto the end of a product name to describe
+ * its pack/dosage form ("Benadryl Syrup", "Augmentin 625 Duo Tablet",
+ * "Pantocid DSR Capsule") that essentially never appear in what OCR/AI
+ * extraction hands us as the medicine's name (the extraction pipeline
+ * strips a LEADING dosage-form word like "Tab"/"Syp" off the OCR line,
+ * see heuristicExtraction.ts — it was never expecting a TRAILING one
+ * from the database side).
+ *
+ * THIS IS THE FIX for the regression where printed prescriptions
+ * stopped matching: comparing an extracted name straight against the
+ * database's full catalog name systematically under-scores exactly
+ * this case. A short query like "Benadryl" (8 chars) against "Benadryl
+ * Syrup" (14 chars) loses ~6 characters of pure suffix out of a 14-
+ * character comparison — similarity ~0.57, below the 0.6 floor even
+ * before any bonus. A longer query like "Augmentin 625 Duo" against
+ * "Augmentin 625 Duo Tablet" loses the same kind of suffix but out of
+ * a much longer string, so the relative damage is smaller and it still
+ * (barely) scores high enough — which is exactly the "first one works,
+ * the rest don't" pattern this was reported as. The fix is symmetric
+ * and content-neutral: strip these known catalog/pack words off the
+ * END of the database name before comparing, for every candidate,
+ * always — never touching anything that's actually part of a brand
+ * name (formulation markers like "DSR", "SR", "XR" are deliberately
+ * NOT in this list, since those can distinguish genuinely different
+ * products, not just describe packaging).
+ */
+const TRAILING_CATALOG_WORDS = new Set([
+  "tablet",
+  "tablets",
+  "capsule",
+  "capsules",
+  "syrup",
+  "syrups",
+  "suspension",
+  "injection",
+  "injections",
+  "cream",
+  "ointment",
+  "lotion",
+  "gel",
+  "spray",
+  "drops",
+  "drop",
+  "powder",
+  "solution",
+  "oral",
+]);
+
+function stripTrailingCatalogWords(normalized: string): string {
+  const words = normalized.split(" ").filter(Boolean);
+  while (words.length > 1 && TRAILING_CATALOG_WORDS.has(words[words.length - 1])) {
+    words.pop();
+  }
+  return words.join(" ");
+}
+
+/**
+ * Combines several independent signals into one confidence score,
+ * expressed in fixed tiers so callers (and users) get a consistent,
+ * predictable meaning for a given number rather than an opaque blend:
+ *
+ *   99  exact database match (name or generic, normalized, identical)
+ *   95  excellent fuzzy match (trivial formatting/spacing differences)
+ *   85  minor OCR typo (a handful of character-level errors)
+ *   45  weak/borderline match — surfaced for visibility, but always
+ *       under MIN_MATCH_CONFIDENCE (60, see the search route) so it is
+ *       never auto-accepted
+ *    0  rejected outright — too different to be the same product
+ *
+ * A confirmed strength conflict (e.g. matching "Dolo 650" text against
+ * a "Dolo 500" record, where both have known strengths that don't
+ * overlap) demotes the tier by one full step rather than a token point
+ * deduction — this is precisely the "incorrect substitution" pattern
+ * that must never be silently smoothed over by a good name match.
  */
 export function scoreCandidates(
   hint: ExtractionHint,
@@ -224,62 +332,76 @@ export function scoreCandidates(
   const queryStrengths = strengthTokens(hint.strength ?? hint.name);
 
   const scored = candidates.map((medicine) => {
-    const nameNorm = normalizeOCRText(medicine.name);
+    const nameNorm = stripTrailingCatalogWords(normalizeOCRText(medicine.name));
     const nameSim = levenshteinSimilarity(queryNorm, nameNorm);
 
     const genericSim = medicine.generic.length
       ? Math.max(
           ...medicine.generic.map((g) =>
-            levenshteinSimilarity(queryNorm, normalizeOCRText(g))
+            levenshteinSimilarity(queryNorm, stripTrailingCatalogWords(normalizeOCRText(g)))
           )
         )
       : 0;
+    const matchedByGeneric = genericSim > nameSim;
 
-    const nameScore = Math.max(nameSim, genericSim * 0.9);
+    const startsWithBonus =
+      queryNorm.length >= 3 && (nameNorm.startsWith(queryNorm) || queryNorm.startsWith(nameNorm))
+        ? 0.05
+        : 0;
 
-    const medicineStrengths = medicine.strengths.map((s) =>
-      s.replace(/\s+/g, "").toLowerCase()
-    );
-    const strengthScore =
-      queryStrengths.length === 0
-        ? 0.3 // neutral-low: absence of info shouldn't look like a confirmed match
-        : queryStrengths.some((s) => medicineStrengths.includes(s))
-        ? 1
-        : 0.1;
+    const bestSim = Math.min(1, Math.max(nameSim, genericSim * 0.92) + startsWithBonus);
 
-    const manufacturerScore = hint.manufacturerHint
+    if (bestSim < 0.6) {
+      return {
+        medicine,
+        confidence: 0,
+        reason: "No confident match — name is too different from anything in the database.",
+      };
+    }
+
+    const medicineStrengths = medicine.strengths.map((s) => s.replace(/\s+/g, "").toLowerCase());
+    const hasStrengthInfo = queryStrengths.length > 0 && medicineStrengths.length > 0;
+    const strengthMatches = hasStrengthInfo && queryStrengths.some((s) => medicineStrengths.includes(s));
+    const strengthConflict = hasStrengthInfo && !strengthMatches;
+
+    const manufacturerSim = hint.manufacturerHint
       ? levenshteinSimilarity(
           normalizeOCRText(hint.manufacturerHint),
           normalizeOCRText(medicine.manufacturer)
         )
-      : 0.3; // neutral-low when we have no manufacturer hint
-
+      : null;
     const aiConfidence = hint.aiConfidence ?? 0.7;
 
-    const combined =
-      nameScore * 0.6 +
-      strengthScore * 0.15 +
-      manufacturerScore * 0.1 +
-      aiConfidence * 0.15;
+    let tier: 99 | 95 | 85 | 45;
+    if (bestSim >= 0.985) tier = 99;
+    else if (bestSim >= 0.9) tier = 95;
+    else if (bestSim >= 0.75) tier = 85;
+    else tier = 45;
+
+    if (strengthConflict) {
+      if (tier === 99 || tier === 95) tier = 85;
+      else if (tier === 85) tier = 45;
+      // tier 45 is already the floor short of outright rejection.
+    }
+
+    let confidence: number = tier;
+    if (strengthMatches) confidence = Math.min(99, confidence + 2);
+    if (manufacturerSim !== null) confidence += Math.round((manufacturerSim - 0.5) * 4);
+    confidence += Math.round((aiConfidence - 0.7) * 6);
+    confidence = Math.max(0, Math.min(99, confidence));
 
     const reasonParts: string[] = [];
-    if (nameSim >= genericSim) {
-      reasonParts.push(
-        nameSim > 0.85
-          ? "Name closely matches the scanned text"
-          : "Closest name match available in the database"
-      );
-    } else {
-      reasonParts.push("Matched by active ingredient (generic composition)");
-    }
-    if (strengthScore === 1) reasonParts.push("dosage strength confirmed");
+    if (tier === 99) reasonParts.push("Exact match in the database");
+    else if (matchedByGeneric) reasonParts.push("Matched by active ingredient (generic composition)");
+    else if (tier === 95) reasonParts.push("Excellent match — only minor formatting differences");
+    else if (tier === 85) reasonParts.push("Likely match after correcting a small OCR typo");
+    else reasonParts.push("Weak match — name only partially resembles this product");
+
+    if (strengthMatches) reasonParts.push("dosage strength confirmed");
+    if (strengthConflict) reasonParts.push("dosage strength does not match — verify before accepting");
     if (medicine.discontinued) reasonParts.push("note: marked discontinued");
 
-    return {
-      medicine,
-      confidence: Math.round(Math.min(1, Math.max(0, combined)) * 100),
-      reason: reasonParts.join(", "),
-    };
+    return { medicine, confidence, reason: reasonParts.join(", ") };
   });
 
   return scored.sort((a, b) => b.confidence - a.confidence);

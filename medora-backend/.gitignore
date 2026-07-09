@@ -1,37 +1,4 @@
-# Node
-node_modules/
-npm-debug.log*
-
-# Next.js
-.next/
-out/
-
-# Expo
-.expo/
-.expo-shared/
-dist/
-
-# Environment
-.env
+node_modules
+.next
 .env.local
-
-# macOS
-.DS_Store
-
-# Logs
-*.log
-
-# Python
-__pycache__/
-*.pyc
-
-# Medicine database
-medora-backend/data/
-
-# Archives
-*.zip
-*.tar
-*.gz
-
-# Build
-coverage/
+*.traineddata

@@ -12,13 +12,16 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.32.1",
-    "firebase": "^12.15.0",
+    "@tesseract.js-data/eng": "^1.0.0",
     "framer-motion": "^11.15.0",
     "lucide-react": "^0.454.0",
     "next": "15.1.11",
+    "ollama": "^0.6.3",
+    "openai": "^6.45.0",
     "react": "19.2.1",
     "react-dom": "19.2.1",
     "server-only": "^0.0.1",
+    "sharp": "^0.35.3",
     "tesseract.js": "^5.1.1"
   },
   "devDependencies": {
