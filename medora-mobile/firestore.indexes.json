@@ -1,0 +1,18 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "caregivers",
+      "queryScope": "COLLECTION_GROUP",
+      "fields": [{ "fieldPath": "caregiverUid", "order": "ASCENDING" }]
+    },
+    {
+      "collectionGroup": "caregiverInvitations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "caregiverEmail", "order": "ASCENDING" },
+        { "fieldPath": "status", "order": "ASCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}

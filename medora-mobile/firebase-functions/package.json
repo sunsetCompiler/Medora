@@ -1,0 +1,21 @@
+{
+  "name": "medora-firebase-functions",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Server-side infrastructure for Medora caregiver push alerts (missed-dose, appointment, wellness). Deployed separately from the Expo app and the Next.js backend via the Firebase CLI. See ../PRODUCTION_SETUP.md for deployment steps.",
+  "engines": {
+    "node": "20"
+  },
+  "main": "lib/index.js",
+  "scripts": {
+    "build": "tsc",
+    "deploy": "npm run build && firebase deploy --only functions"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.10.0",
+    "firebase-functions": "^7.2.5"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.2"
+  }
+}
