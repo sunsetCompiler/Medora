@@ -1,0 +1,25 @@
+# Netlify deployment config for medora-backend.
+#
+# This repo is a monorepo (medora-mobile + medora-backend siblings) —
+# in the Netlify UI, set "Base directory" to `medora-backend` when
+# creating the site so Netlify runs everything below from inside this
+# folder rather than the repo root.
+#
+# @netlify/plugin-nextjs is what turns the Next.js build output into
+# Netlify Functions (API routes) + CDN-served static assets. Netlify
+# can auto-detect and install this for a plain Next.js site, but it's
+# declared explicitly here for a monorepo subdirectory, where
+# auto-detection is less reliable.
+
+[build]
+  command = "npm run build"
+  publish = ".next"
+
+[build.environment]
+  # Matches the Node version already used elsewhere in this repo
+  # (firebase-functions/package.json's engines.node) and comfortably
+  # satisfies Next.js 15 / React 19 / firebase-admin's requirements.
+  NODE_VERSION = "20"
+
+[[plugins]]
+  package = "@netlify/plugin-nextjs"

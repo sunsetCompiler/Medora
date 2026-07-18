@@ -33,6 +33,8 @@ interface AssistantState {
   clearPendingFirstMessage: () => void;
   sendMessage: (text: string, context: AssistantContext) => Promise<void>;
   regenerateLastResponse: (context: AssistantContext) => Promise<void>;
+  /** Appends a user message and a locally-generated assistant reply WITHOUT calling the backend — used for the chatbot's patient-selection clarifying questions (Part 17/18: "ask a concise clarification question" / "ask them to select a patient" rather than guessing), which don't need or want an LLM round trip. */
+  addLocalExchange: (userText: string, assistantText: string) => void;
   clearConversation: () => Promise<void>;
 }
 
@@ -153,6 +155,24 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
       set({ messages: next, isSending: false });
       persist(next);
     }
+  },
+
+  addLocalExchange(userText, assistantText) {
+    const userMessage: AssistantMessage = {
+      id: Crypto.randomUUID(),
+      role: "user",
+      content: userText,
+      createdAt: Date.now(),
+    };
+    const assistantMessage: AssistantMessage = {
+      id: Crypto.randomUUID(),
+      role: "assistant",
+      content: assistantText,
+      createdAt: Date.now(),
+    };
+    const next = [...get().messages, userMessage, assistantMessage];
+    set({ messages: next });
+    persist(next);
   },
 
   async clearConversation() {

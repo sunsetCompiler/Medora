@@ -1,84 +1,184 @@
 import { NextRequest, NextResponse } from "next/server";
+import { retrieveRelevantMedicines } from "@/lib/assistant/searchMedicine";
 import { ollamaChat } from "@/lib/assistant/ollama";
-import { searchMedicine } from "@/lib/assistant/searchMedicine";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
+
+interface ChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+interface AssistantContext {
+  medicines?: {
+    name: string;
+    dosage?: string;
+    frequency?: string;
+    duration?: string;
+    instructions?: string;
+  }[];
+
+  schedule?: {
+    medicineName: string;
+    explanation?: string;
+    flexible?: boolean;
+    slots?: {
+      label: string;
+      time: string;
+    }[];
+  }[];
+
+  interactions?: {
+    medicineNames: string[];
+    explanation: string;
+    resolution?: string;
+  }[];
+
+  safetySummary?: string;
+
+  recentPrescriptions?: {
+    diagnosis?: string;
+    doctorName?: string;
+    medicineNames: string[];
+  }[];
+
+  /** Set only when a family member/caregiver is asking about a linked patient rather than themselves. */
+  subjectName?: string;
+  /** Whose data this is, and which categories weren't shared with the asker — see medora-mobile's buildAssistantContext.ts. */
+  subjectNote?: string;
+}
+
+function buildContext(context?: AssistantContext): string {
+  if (!context) {
+    return "No current medicines are available.";
+  }
+
+  const parts: string[] = [];
+
+  if (context.subjectNote) {
+    parts.push(`Context Note:\n${context.subjectNote}`);
+  }
+
+  if (context.medicines?.length) {
+    parts.push(
+      "Current Medicines:\n" +
+        context.medicines
+          .map(
+            (m) =>
+              `• ${m.name}${
+                m.dosage ? ` (${m.dosage})` : ""
+              }${m.instructions ? ` — ${m.instructions}` : ""}`
+          )
+          .join("\n")
+    );
+  }
+
+  if (context.schedule?.length) {
+    parts.push(
+      "Medicine Schedule:\n" +
+        context.schedule
+          .map((s) => {
+            const times =
+              s.slots?.map((x) => `${x.label} ${x.time}`).join(", ") ??
+              "No timing";
+
+            return `• ${s.medicineName}: ${times}${
+              s.explanation ? ` (${s.explanation})` : ""
+            }`;
+          })
+          .join("\n")
+    );
+  }
+
+  if (context.interactions?.length) {
+    parts.push(
+      "Interaction Warnings:\n" +
+        context.interactions
+          .map(
+            (i) =>
+              `• ${i.medicineNames.join(
+                " + "
+              )}: ${i.explanation}${
+                i.resolution ? ` (${i.resolution})` : ""
+              }`
+          )
+          .join("\n")
+    );
+  }
+
+  if (context.safetySummary) {
+    parts.push(`Safety Summary:\n${context.safetySummary}`);
+  }
+
+  if (context.recentPrescriptions?.length) {
+    parts.push(
+      "Recent Prescriptions:\n" +
+        context.recentPrescriptions
+          .map(
+            (p) =>
+              `• ${p.medicineNames.join(", ")}${
+                p.diagnosis ? ` (${p.diagnosis})` : ""
+              }`
+          )
+          .join("\n")
+    );
+  }
+
+  return parts.length
+    ? parts.join("\n\n")
+    : "No current medicines are available.";
+}
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
 
-    const messages = body.messages ?? [];
+    const messages = body.messages as ChatMessage[];
+    const context = body.context as AssistantContext | undefined;
 
-    if (!messages.length) {
+    if (!messages || messages.length === 0) {
       return NextResponse.json(
-        { error: "No messages provided." },
-        { status: 400 }
+        {
+          error: "No messages provided.",
+        },
+        {
+          status: 400,
+        }
       );
     }
 
-    const lastMessage = messages[messages.length - 1]?.content ?? "";
+    const question = messages[messages.length - 1].content;
 
-    // Try to identify a medicine in the user's question
-    const medicine = searchMedicine(lastMessage);
+    const medicines = await retrieveRelevantMedicines(question);
 
-    let systemPrompt = `
-You are Ask Medora.
+    const combinedQuestion = `
+CURRENT USER CONTEXT
 
-You ONLY answer questions about medicines.
+${buildContext(context)}
 
-Your job is to explain medicines in simple language for ordinary people.
+--------------------------------------------------
 
-Keep answers under 120 words.
+USER QUESTION
 
-Never diagnose.
-
-Never recommend starting or stopping medication.
-
-Never replace a doctor.
-
-If the question is unrelated to medicines,
-reply:
-
-"I'm designed only to answer questions about medicines inside Medora."
+${question}
 `;
 
-    if (medicine) {
-      systemPrompt += `
-
-Medicine Information
-
-Name: ${medicine.name}
-
-Generic Name: ${medicine.genericName}
-
-Uses:
-${medicine.uses}
-
-Common Side Effects:
-${medicine.sideEffects}
-
-Warnings:
-${medicine.warnings}
-`;
-    }
-
-    const reply = await ollamaChat(systemPrompt, lastMessage);
+    const reply = await ollamaChat(combinedQuestion, medicines);
 
     return NextResponse.json({
       reply,
     });
-
   } catch (err) {
+    console.error("ASK MEDORA ERROR");
     console.error(err);
 
     return NextResponse.json(
       {
-        error: "Assistant unavailable."
+        error: "Internal server error.",
       },
       {
-        status: 500
+        status: 500,
       }
     );
   }

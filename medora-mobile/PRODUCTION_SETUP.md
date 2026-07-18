@@ -142,35 +142,37 @@ read from it directly. Unchanged this round; re-verified working.
   (unchanged).
 - Duplicate-notification grouping (reminders within 5 minutes of each
   other): already built last round, re-verified this round.
-- **Caregiver push alerts**: ⚠️ **requires manual deployment**. This is
-  the one piece of this entire delivery that's genuinely infrastructure,
-  not app code:
-  - `lib/notifications/push-token.ts` (real, working): registers this
-    device's Expo push token and stores it on the user's profile,
-    whenever notification permission is granted.
-  - `firebase-functions/src/index.ts` (real, complete, **compiles
-    cleanly** — verified with its own `tsc --noEmit` against its own
-    `node_modules`, not the mobile app's): a scheduled Cloud Function,
-    running every 15 minutes, that reads each user's real persisted
-    schedule and medicines, finds doses that are genuinely overdue
-    (past their time by the same 20-minute grace period the on-device
-    "still not taken" reminder uses), and sends a real push notification
-    via Expo's push API to every caregiver who has
-    `receiveMissedDoseAlerts` enabled. It tracks which alerts it's
-    already sent (`missedDoseAlerts` subcollection) so it never
-    duplicates one on its next 15-minute run.
-  - This requires: (1) upgrading the Firebase project to the Blaze
-    (pay-as-you-go) plan — Cloud Functions with outbound network calls
-    aren't available on the free Spark plan, (2) `eas init` to link the
-    Expo project to an EAS project (needed for real push tokens),
-    (3) `firebase deploy --only functions` from inside
-    `firebase-functions/`. Until deployed, `registerPushToken` simply
-    returns `null` and no caregiver alert is ever sent — no part of the
-    app's UI claims otherwise.
-  - Appointment-reminder and wellness-update caregiver pushes follow the
-    exact same pattern but weren't also built out this round given
-    everything else in this delivery — said plainly rather than
-    silently left undone.
+- **Caregiver/family push notifications** (invitation received,
+  accepted, declined, access revoked): real, working, sent by
+  **medora-backend** (`src/app/api/notifications/relationship-event`),
+  not a Firebase Cloud Function — Medora stays on the free Spark plan,
+  which cannot deploy Cloud Functions at all. `lib/notifications/
+  push-token.ts` (mobile) still registers this device's Expo push
+  token on the user's profile; medora-backend reads it via the Firebase
+  Admin SDK and calls Expo's push API directly. Requires `eas init` to
+  link a real EAS project (for real push tokens) and medora-backend to
+  actually be deployed and reachable (see "Manual setup required"
+  below) — until then, `registerPushToken` returns `null` and no push
+  is sent, same honest behavior as before.
+- **Missed-dose caregiver alerts**: ⚠️ **partial — requires an external
+  scheduler, and none is configured yet.** The scanning logic itself is
+  real and complete (`medora-backend/src/app/api/cron/missed-dose-check`,
+  ported unchanged from the old scheduled Cloud Function: every 20+
+  minutes overdue, deduped via the `missedDoseAlerts` subcollection,
+  pushed to every caregiver with `receiveMissedDoseAlerts` enabled) —
+  but nothing calls this endpoint periodically by itself. Cloud
+  Functions' scheduler required Blaze; there is no equivalent free,
+  always-on scheduler inside Firebase Spark or a typical Next.js host.
+  A ready GitHub Actions workflow (`.github/workflows/missed-dose-cron.yml`,
+  free tier) can ping it every 15 minutes once you set its
+  `MISSED_DOSE_CRON_URL`/`CRON_SECRET` repository secrets — or point
+  any other free cron service (e.g. cron-job.org) at the same URL. Said
+  plainly: this specific feature does not run until you wire up one of
+  those, and the app makes no claim otherwise.
+- Appointment-reminder and wellness-update caregiver pushes follow the
+  exact same pattern but weren't also built out this round given
+  everything else in this delivery — said plainly rather than
+  silently left undone.
 
 ## Priority 11 — Polish
 
@@ -219,39 +221,58 @@ read from it directly. Unchanged this round; re-verified working.
 
 ## Manual setup required
 
+Medora runs entirely on the **free Firebase Spark plan** — no Cloud
+Functions, no Blaze upgrade, no billing/credit card on the Firebase
+project. Trusted server-side work (invitation emails, relationship
+activation, push notifications, the missed-dose scan) lives in
+**medora-backend** instead. See `firebase-functions/DEPRECATED.md` for
+what moved where.
+
 1. **Deploy Firestore rules and indexes** (required for Family &
-   Caregiver, Priority 3):
+   Caregiver, Priority 3 — independent of everything below, stays on
+   Spark):
    ```
    firebase deploy --only firestore:rules,firestore:indexes
    ```
-2. **Deploy the Cloud Function** (required for caregiver push alerts,
-   Priority 10):
-   - Upgrade the Firebase project to the Blaze plan.
-   - `cd firebase-functions && npm install`
-   - `firebase deploy --only functions`
-3. **Link an EAS project** (required for real push tokens):
+2. **Deploy medora-backend somewhere reachable from the internet**
+   (required for invitation emails, relationship acceptance, and push
+   notifications to work at all — see that app's own README/deployment
+   docs). Configure on it:
+   - `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`
+     — a Firebase service account key (Console → Project Settings →
+     Service Accounts → Generate new private key).
+   - `RESEND_API_KEY`, `RESEND_FROM_EMAIL` — for real invitation emails.
+   - `CRON_SECRET` — only if you also wire up the missed-dose scheduler
+     (see Priority 10 above).
+3. Set `EXPO_PUBLIC_API_URL` in the mobile app's `.env` to that deployed
+   backend URL (not a local-network address) before building for
+   production.
+4. **Link an EAS project** (required for real push tokens):
    ```
    eas init
    ```
    then add the resulting project id to `app.json`'s `extra.eas.projectId`
    if the CLI doesn't do it automatically.
-4. Everything else (auth, cloud sync, onboarding, emergency profile,
+5. Everything else (auth, cloud sync, onboarding, emergency profile,
    appointments, accessibility) works immediately with the existing
    Firebase project — no additional setup.
 
 ## Firebase configuration required
 
 - Firebase Authentication: Email/Password and Google providers enabled
-  (already required by the existing app).
+  (already required by the existing app). Spark plan is sufficient.
 - Cloud Firestore: already in use; no new database needed, just the
-  rules/indexes deploy above.
+  rules/indexes deploy above. Spark plan is sufficient.
 - Firebase Storage: already in use (prescription images, appointment
   attachments, caregiver photos) — no change.
-- Cloud Functions: Blaze plan, as above, only if caregiver push alerts
-  are wanted.
+- Cloud Functions: **not used** — `firebase-functions/` is kept only as
+  historical reference (see its `DEPRECATED.md`) and is not part of any
+  deploy.
 
 ## Environment variables required
 
-No new environment variables. The existing `EXPO_PUBLIC_FIREBASE_*`
-variables (already required by the app) are unchanged and sufficient for
-everything except the two deployment steps above.
+- Mobile: existing `EXPO_PUBLIC_FIREBASE_*` variables, unchanged, plus
+  `EXPO_PUBLIC_API_URL` pointed at medora-backend's real deployed URL.
+- Backend: see `medora-backend/.env.local.example` for the full list
+  (Firebase Admin service account fields, Resend, optional store URLs,
+  optional cron secret).

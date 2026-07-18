@@ -9,6 +9,7 @@ import {
   type Caregiver,
   type CaregiverPermissions,
 } from "@/lib/firebase/firestore";
+import { notifyAccessRevoked } from "@/lib/api/invitationsBackend";
 
 interface CaregiverState {
   caregivers: Caregiver[];
@@ -59,10 +60,17 @@ export const useCaregiverStore = create<CaregiverState>((set) => ({
     }));
   },
 
-  /** Deleting immediately revokes access — the record itself IS the access grant. */
+  /**
+   * Deleting immediately revokes access — the record itself IS the
+   * access grant, and this delete is already a fully authorized
+   * direct Firestore write (the patient owns this subcollection), so
+   * authorization never depends on the best-effort notify below
+   * succeeding or even running.
+   */
   async remove(uid, caregiverId) {
     await deleteCaregiver(uid, caregiverId);
     set((state) => ({ caregivers: state.caregivers.filter((c) => c.id !== caregiverId) }));
+    notifyAccessRevoked(uid, caregiverId).catch(() => {});
   },
 
   clear() {

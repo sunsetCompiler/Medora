@@ -214,24 +214,23 @@ export function searchMedicines(query: string, limit = 10): MedicineRecord[] {
   const ranked = candidateIds
     .map((id) => index[id])
     .filter((record): record is MedicineRecord => Boolean(record))
-    .map((record) => ({
-      record,
-      similarity: Math.max(
-        levenshteinSimilarity(normalized, stripTrailingCatalogWords(normalizeOCRText(record.name))),
-        ...record.generic.map((g) =>
-          levenshteinSimilarity(normalized, stripTrailingCatalogWords(normalizeOCRText(g)))
+    .map((record) => {
+      const nameNorm = stripTrailingCatalogWords(normalizeOCRText(record.name));
+      return {
+        record,
+        similarity: Math.max(
+          levenshteinSimilarity(normalized, nameNorm),
+          firstWordSimilarity(normalized, nameNorm),
+          ...record.generic.map((g) =>
+            levenshteinSimilarity(normalized, stripTrailingCatalogWords(normalizeOCRText(g)))
+          ),
+          0
         ),
-        0
-      ),
-    }))
+      };
+    })
     .sort((a, b) => b.similarity - a.similarity);
 
   return ranked.slice(0, limit).map((r) => r.record);
-}
-
-export function lookupMedicine(query: string): MedicineRecord | null {
-  const medicines = searchMedicines(query, 1);
-  return medicines.length ? medicines[0] : null;
 }
 
 /** What the AI extraction step hands us for a single detected line item. */
@@ -306,6 +305,25 @@ function stripTrailingCatalogWords(normalized: string): string {
 }
 
 /**
+ * Compares a query against just the FIRST word of a (catalog-stripped)
+ * candidate name, in addition to the full name. This is what lets a
+ * short, typo'd, brand-name-only query — e.g. "Augmentn" typed or
+ * OCR'd with no strength/combination info attached — still find
+ * "Augmentin 625 Duo" instead of losing to something like "Augmentox"
+ * that happens to be a closer match to the FULL string simply because
+ * it's shorter and doesn't have extra strength/combo tokens diluting
+ * the comparison. Damped by 0.95 so a genuine identical full-name
+ * match still always outranks a first-word-only match — this only
+ * rescues cases the full-string comparison would otherwise miss, never
+ * demotes a better full match.
+ */
+function firstWordSimilarity(query: string, candidateNorm: string): number {
+  const firstWord = candidateNorm.split(" ")[0];
+  if (!firstWord || firstWord.length < 3) return 0;
+  return levenshteinSimilarity(query, firstWord) * 0.95;
+}
+
+/**
  * Combines several independent signals into one confidence score,
  * expressed in fixed tiers so callers (and users) get a consistent,
  * predictable meaning for a given number rather than an opaque blend:
@@ -333,7 +351,10 @@ export function scoreCandidates(
 
   const scored = candidates.map((medicine) => {
     const nameNorm = stripTrailingCatalogWords(normalizeOCRText(medicine.name));
-    const nameSim = levenshteinSimilarity(queryNorm, nameNorm);
+    const nameSim = Math.max(
+      levenshteinSimilarity(queryNorm, nameNorm),
+      firstWordSimilarity(queryNorm, nameNorm)
+    );
 
     const genericSim = medicine.generic.length
       ? Math.max(

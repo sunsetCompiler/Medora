@@ -4,11 +4,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { Pill, Upload, ChevronRight, Clock3, Check, Trash2, PlusCircle, Stethoscope, Heart, PackageOpen } from 'lucide-react-native';
 
-import { useAuthStore } from '@/lib/stores/auth-store';
+import { useAuthStore, useUserRole } from '@/lib/stores/auth-store';
 import { useMedicationStore } from '@/lib/stores/medication-store';
 import { useAppointmentStore, getNextUpcomingAppointment } from '@/lib/stores/appointment-store';
 import { getNextRefillReminderDate } from '@/lib/notifications/refill-reminder';
 import { askMedoraAboutMedicine } from '@/lib/assistant/askMedoraAboutMedicine';
+import { CaregiverDashboardScreen } from '@/app/caregiver-dashboard';
 import {
   Card,
   SectionLabel,
@@ -24,17 +25,26 @@ import {
 
 export default function DashboardScreen() {
   const user = useAuthStore((s) => s.user);
+  const role = useUserRole();
   const { medicines, schedule, safetySummary, isLoading, loadMedicines, toggleCompleted, removeMedicine } =
     useMedicationStore();
   const { appointments, load: loadAppointments } = useAppointmentStore();
   const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
-    if (user) {
+    // Professional caregivers don't get a personal patient home — their
+    // Home tab shows their patients instead (Part 12). Skipping the
+    // load below for them avoids fetching/rendering "their own"
+    // (nonexistent) medicine list at all.
+    if (user && role !== 'caregiver') {
       loadMedicines(user.uid);
       loadAppointments(user.uid);
     }
-  }, [user, loadMedicines, loadAppointments]);
+  }, [user, role, loadMedicines, loadAppointments]);
+
+  if (role === 'caregiver') {
+    return <CaregiverDashboardScreen />;
+  }
 
   async function handleRefresh() {
     if (!user) return;

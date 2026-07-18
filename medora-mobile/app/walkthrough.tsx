@@ -5,6 +5,7 @@ import { router } from 'expo-router';
 import { ScanLine, LayoutList, BellRing } from 'lucide-react-native';
 
 import { markWalkthroughSeen } from '@/lib/onboarding-storage';
+import { useAuthStore } from '@/lib/stores/auth-store';
 import { Button } from '@/components/ui';
 
 const STEPS = [
@@ -32,13 +33,14 @@ const STEPS = [
  * actions happen here.
  */
 export default function WalkthroughScreen() {
+  const uid = useAuthStore((s) => s.user?.uid);
   const [step, setStep] = useState(0);
   const isLast = step === STEPS.length - 1;
   const current = STEPS[step];
 
   async function handleNext() {
     if (isLast) {
-      await markWalkthroughSeen();
+      if (uid) await markWalkthroughSeen(uid);
       router.replace('/(tabs)');
       return;
     }
@@ -46,7 +48,7 @@ export default function WalkthroughScreen() {
   }
 
   async function handleSkip() {
-    await markWalkthroughSeen();
+    if (uid) await markWalkthroughSeen(uid);
     router.replace('/(tabs)');
   }
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { View, Text, Pressable, ScrollView, ActivityIndicator } from 'react-native';
+import { View, Text, Pressable, ScrollView, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import * as Crypto from 'expo-crypto';
@@ -185,6 +185,7 @@ export default function AddMedicineScreen() {
 
   return (
     <SafeAreaView className="flex-1 bg-canvas" edges={['left', 'right', 'bottom']}>
+      <KeyboardAvoidingView className="flex-1" behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView className="flex-1 px-5 pt-4" contentContainerClassName="pb-10" keyboardShouldPersistTaps="handled">
         {!selected ? (
           <View>
@@ -199,6 +200,7 @@ export default function AddMedicineScreen() {
                 onChangeText={setQuery}
                 placeholder="Start typing a medicine name..."
                 autoFocus
+                returnKeyType="search"
               />
               {searching && <ActivityIndicator className="mt-3" color="#171717" />}
             </View>
@@ -238,12 +240,13 @@ export default function AddMedicineScreen() {
             </Text>
 
             <View className="mt-6 gap-4">
-              <TextField label="Dosage" value={dosage} onChangeText={setDosage} placeholder="e.g. 1 tablet" />
+              <TextField label="Dosage" value={dosage} onChangeText={setDosage} placeholder="e.g. 1 tablet" returnKeyType="next" />
               <TextField
                 label="Notes (optional)"
                 value={notes}
                 onChangeText={setNotes}
                 placeholder="e.g. Take with water"
+                returnKeyType="done"
               />
 
               <View>
@@ -374,6 +377,7 @@ export default function AddMedicineScreen() {
           </View>
         )}
       </ScrollView>
+      </KeyboardAvoidingView>
 
       {showSuccess ? (
         <SuccessOverlay

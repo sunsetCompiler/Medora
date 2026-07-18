@@ -4,28 +4,20 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { User, Bell, LogOut, Eye, Users, CalendarClock, Mail, LayoutDashboard, HeartPulse } from 'lucide-react-native';
 
-import { useAuthStore } from '@/lib/stores/auth-store';
-import { useMedicationStore } from '@/lib/stores/medication-store';
-import { usePrescriptionHistoryStore } from '@/lib/stores/prescription-history-store';
-import { useAppointmentStore } from '@/lib/stores/appointment-store';
-import { useCaregiverStore } from '@/lib/stores/caregiver-store';
-import { useWellnessStore } from '@/lib/stores/wellness-store';
+import { useAuthStore, useUserRole } from '@/lib/stores/auth-store';
 import { useAccessibilityStore } from '@/lib/stores/accessibility-store';
-import { signOutUser } from '@/lib/firebase/auth';
+import { signOutAndClearSession } from '@/lib/auth/session';
 import {
   getUserProfile,
   updateReminderPreferences,
   type ReminderPreferences,
 } from '@/lib/firebase/firestore';
+import { ROLE_COPY } from '@/lib/types/roles';
 import { Card, PageHeading, ListRow, Skeleton } from '@/components/ui';
 
 export default function SettingsScreen() {
   const user = useAuthStore((s) => s.user);
-  const clearMedications = useMedicationStore((s) => s.clear);
-  const clearHistory = usePrescriptionHistoryStore((s) => s.clear);
-  const clearAppointments = useAppointmentStore((s) => s.clear);
-  const clearCaregivers = useCaregiverStore((s) => s.clear);
-  const clearWellness = useWellnessStore((s) => s.clear);
+  const role = useUserRole();
   const accessibilityMode = useAccessibilityStore((s) => s.isEnabled);
   const setAccessibilityMode = useAccessibilityStore((s) => s.setEnabled);
 
@@ -46,14 +38,12 @@ export default function SettingsScreen() {
   }
 
   async function handleSignOut() {
-    await signOutUser();
-    clearMedications();
-    clearHistory();
-    clearAppointments();
-    clearCaregivers();
-    clearWellness();
+    await signOutAndClearSession();
     router.replace('/(auth)/login');
   }
+
+  const isProfessionalCaregiver = role === 'caregiver';
+  const showsOwnHealthRows = !isProfessionalCaregiver;
 
   return (
     <SafeAreaView className="flex-1 bg-canvas" edges={['top', 'left', 'right']}>
@@ -62,13 +52,26 @@ export default function SettingsScreen() {
           <PageHeading kicker="SETTINGS" title="Settings" />
         </View>
 
-        <View className="mt-7 gap-2">
+        <View className="mt-2">
+          <Text className="text-[13px] font-medium text-neutral-500">{ROLE_COPY[role].subtitle}</Text>
+        </View>
+
+        <View className="mt-5 gap-2">
           <ListRow icon={User} label="Profile" onPress={() => router.push('/profile')} />
-          <ListRow icon={Users} label="Family & Caregivers" onPress={() => router.push('/family')} />
-          <ListRow icon={CalendarClock} label="Appointments" onPress={() => router.push('/appointments')} />
+          {showsOwnHealthRows && (
+            <>
+              <ListRow icon={Users} label="Family & Caregivers" onPress={() => router.push('/family')} />
+              <ListRow icon={CalendarClock} label="Appointments" onPress={() => router.push('/appointments')} />
+              <ListRow icon={HeartPulse} label="Emergency Profile" onPress={() => router.push('/emergency-profile')} />
+            </>
+          )}
           <ListRow icon={Mail} label="My Invitations" onPress={() => router.push('/invitations')} />
-          <ListRow icon={LayoutDashboard} label="Caregiver Dashboard" onPress={() => router.push('/caregiver-dashboard')} />
-          <ListRow icon={HeartPulse} label="Emergency Profile" onPress={() => router.push('/emergency-profile')} />
+          <ListRow
+            icon={LayoutDashboard}
+            label={isProfessionalCaregiver ? 'My Patients' : 'People I Support'}
+            onPress={() => router.push('/caregiver-dashboard')}
+          />
+          <ListRow icon={Users} label="Connect to a Patient" onPress={() => router.push('/connect-patient')} />
         </View>
 
         <Card className="mt-4">

@@ -14,17 +14,21 @@ import { createScheduler, createWorker, PSM, type Scheduler, type Worker } from 
  * image, paid again and again for every scan.
  *
  * This module creates a small, fixed-size pool of workers ONCE per
- * server process and keeps them alive for the process's lifetime.
- * Requests are distributed across the pool via tesseract.js's built-in
- * Scheduler, which queues jobs when all workers are busy rather than
- * spawning new ones — so concurrent scans are handled correctly without
- * paying worker-creation cost per request.
+ * warm server/function instance and keeps them alive for that
+ * instance's lifetime (memoized module-level singleton — safe in a
+ * serverless deployment too: a cold start simply rebuilds it once,
+ * and any warm invocation that reuses the same instance reuses the
+ * same pool). Requests are distributed across the pool via
+ * tesseract.js's built-in Scheduler, which queues jobs when all
+ * workers are busy rather than spawning new ones — so concurrent
+ * scans are handled correctly without paying worker-creation cost per
+ * request.
  *
- * warmUp() is called eagerly from instrumentation.ts at server boot, so
- * the ~1-2s pool creation cost is paid once at startup rather than
- * during a user's first scan (this is very likely the actual cause of
- * the "occasionally times out" symptom — a cold first request stacking
- * worker creation + full recognize() inside one HTTP request timeout).
+ * warmUp() is exposed via GET /api/warmup (see that route's own doc
+ * comment for why a Next.js instrumentation.ts hook was tried first
+ * and abandoned) so a deploy process/health check can pay the ~1-2s
+ * pool-creation cost once up front rather than a real user's first
+ * scan paying it inline.
  */
 
 const LANG_PATH = path.join(

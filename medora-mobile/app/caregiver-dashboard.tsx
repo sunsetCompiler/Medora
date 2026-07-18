@@ -1,10 +1,12 @@
 import { useCallback, useState } from 'react';
-import { View, Text, ScrollView, ActivityIndicator } from 'react-native';
+import { View, Text, ScrollView, ActivityIndicator, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
-import { CheckCircle2, AlertTriangle, Flame, Stethoscope, PackageOpen, Users } from 'lucide-react-native';
+import { router } from 'expo-router';
+import { CheckCircle2, AlertTriangle, Flame, Stethoscope, PackageOpen, Users, MessageCircle } from 'lucide-react-native';
 
-import { useAuthStore } from '@/lib/stores/auth-store';
+import { useAuthStore, useUserRole } from '@/lib/stores/auth-store';
+import { useSelectedPatientStore } from '@/lib/stores/selected-patient-store';
 import {
   getCaregiverAssignments,
   getActiveMedicines,
@@ -37,8 +39,12 @@ interface AssignmentData {
  * "you don't have permission" error surfaced via ErrorBanner, rather
  * than silently showing fabricated numbers.
  */
-export default function CaregiverDashboardScreen() {
+export function CaregiverDashboardScreen() {
   const user = useAuthStore((s) => s.user);
+  const role = useUserRole();
+  const setAssignments = useSelectedPatientStore((s) => s.setAssignments);
+  const selectedPatientUid = useSelectedPatientStore((s) => s.selectedPatientUid);
+  const selectPatient = useSelectedPatientStore((s) => s.selectPatient);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [data, setData] = useState<AssignmentData[]>([]);
@@ -53,6 +59,7 @@ export default function CaregiverDashboardScreen() {
         setError('');
         try {
           const assignments = await getCaregiverAssignments(user!.uid);
+          if (!cancelled) setAssignments(assignments);
           const results: AssignmentData[] = [];
 
           for (const assignment of assignments) {
@@ -89,13 +96,15 @@ export default function CaregiverDashboardScreen() {
       return () => {
         cancelled = true;
       };
-    }, [user])
+    }, [user, setAssignments])
   );
 
   return (
     <SafeAreaView className="flex-1 bg-canvas" edges={['left', 'right', 'bottom']}>
       <ScrollView className="flex-1 px-5 pt-4" contentContainerClassName="pb-10">
-        <Text className="text-[26px] font-bold tracking-tight text-neutral-900">Caregiver Dashboard</Text>
+        <Text className="text-[26px] font-bold tracking-tight text-neutral-900">
+          {role === 'caregiver' ? 'Your Patients' : 'People I Support'}
+        </Text>
         <Text className="mt-2 text-[14px] leading-5 text-neutral-500">
           What you can see is exactly what each person chose to share with you.
         </Text>
@@ -123,11 +132,33 @@ export default function CaregiverDashboardScreen() {
               const total = medicines.length;
               const missed = medicines.filter((m) => !m.completed).length;
 
+              const isSelected = selectedPatientUid === assignment.careRecipientUid;
+
               return (
-                <Card key={assignment.careRecipientUid} className="gap-3">
-                  <Text className="text-[17px] font-semibold text-neutral-900">
-                    {assignment.careRecipientName}
-                  </Text>
+                <Card
+                  key={assignment.careRecipientUid}
+                  className={`gap-3 ${isSelected ? 'border border-ink' : ''}`}
+                >
+                  <View className="flex-row items-center justify-between">
+                    <View>
+                      <Text className="text-[17px] font-semibold text-neutral-900">
+                        {assignment.careRecipientName}
+                      </Text>
+                      <Text className="text-[12.5px] text-neutral-500">
+                        {assignment.relationshipType === 'caregiver' ? 'Patient' : assignment.relationshipLabel || 'Family'}
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={() => {
+                        selectPatient(assignment.careRecipientUid);
+                        router.push('/(tabs)/ask-medora');
+                      }}
+                      className="flex-row items-center gap-1.5 rounded-full bg-neutral-900/5 px-3 py-1.5"
+                    >
+                      <MessageCircle size={13} color="#171717" />
+                      <Text className="text-[12.5px] font-medium text-neutral-900">Ask Medora</Text>
+                    </Pressable>
+                  </View>
 
                   {assignment.permissions.viewMedicines && total > 0 && (
                     <View className="gap-1.5">
@@ -188,3 +219,5 @@ export default function CaregiverDashboardScreen() {
     </SafeAreaView>
   );
 }
+
+export default CaregiverDashboardScreen;

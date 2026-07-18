@@ -37,7 +37,7 @@ const queryClient = new QueryClient({
 
 export default function RootLayout() {
   const colorScheme = useColorScheme();
-  const { user, isInitializing, setUser, setInitializing } = useAuthStore();
+  const { user, isInitializing, isProfileLoading, setUser, setInitializing } = useAuthStore();
   const [onboardingChecked, setOnboardingChecked] = useState(false);
   const [needsOnboarding, setNeedsOnboarding] = useState(false);
   const [displaySizeHydrated, setDisplaySizeHydrated] = useState(false);
@@ -55,6 +55,8 @@ export default function RootLayout() {
     hydrateAccessibility().finally(() => setAccessibilityHydrated(true));
   }, [hydrateAccessibility]);
 
+  const loadProfile = useAuthStore((s) => s.loadProfile);
+
   useEffect(() => {
     // This is the single source of truth for auth state across the
     // app — every screen that needs to know "is someone logged in"
@@ -62,9 +64,13 @@ export default function RootLayout() {
     const unsubscribe = subscribeToAuthChanges((user) => {
       setUser(user);
       setInitializing(false);
+      // Loads the Firestore profile (including `role`) right alongside
+      // the auth user — every role-aware screen reads role from here
+      // rather than re-fetching it itself.
+      if (user) loadProfile(user.uid);
     });
     return unsubscribe;
-  }, [setUser, setInitializing]);
+  }, [setUser, setInitializing, loadProfile]);
 
   useEffect(() => {
     hasCompletedOnboarding().then((done) => {
@@ -127,7 +133,7 @@ export default function RootLayout() {
       setWalkthroughChecked(false);
       return;
     }
-    Promise.all([hasSeenWalkthrough(), hasCompletedProfileOnboarding()]).then(
+    Promise.all([hasSeenWalkthrough(user.uid), hasCompletedProfileOnboarding(user.uid)]).then(
       ([seenWalkthrough, completedProfile]) => {
         // A person who hasn't done the profile step yet needs THAT
         // first — app/onboarding-profile.tsx itself navigates on to
@@ -143,7 +149,7 @@ export default function RootLayout() {
   useEffect(() => {
     if (!user || !walkthroughChecked || !needsWalkthrough) return;
 
-    hasCompletedProfileOnboarding().then((completedProfile) => {
+    hasCompletedProfileOnboarding(user.uid).then((completedProfile) => {
       router.replace(completedProfile ? '/walkthrough' : '/onboarding-profile');
     });
   }, [user, walkthroughChecked, needsWalkthrough]);
@@ -177,7 +183,14 @@ export default function RootLayout() {
     if (user?.uid) registerPushToken(user.uid).catch(() => {});
   }, [user?.uid]);
 
-  if (isInitializing || !onboardingChecked || !displaySizeHydrated || !accessibilityHydrated || (user && !walkthroughChecked)) {
+  if (
+    isInitializing ||
+    !onboardingChecked ||
+    !displaySizeHydrated ||
+    !accessibilityHydrated ||
+    (user && !walkthroughChecked) ||
+    (user && isProfileLoading)
+  ) {
     return (
       <View className="flex-1 items-center justify-center bg-canvas">
         <ActivityIndicator size="large" color="#171717" />
@@ -253,6 +266,8 @@ export default function RootLayout() {
           <Stack.Screen name="family" options={{ title: 'Family & Caregivers' }} />
           <Stack.Screen name="invitations" options={{ title: 'My Invitations' }} />
           <Stack.Screen name="caregiver-dashboard" options={{ title: 'Caregiver Dashboard' }} />
+          <Stack.Screen name="connect-patient" options={{ title: 'Connect to a Patient' }} />
+          <Stack.Screen name="invite/[id]" options={{ title: 'Invitation', presentation: 'modal' }} />
           <Stack.Screen name="emergency-profile" options={{ title: 'Emergency Profile' }} />
           <Stack.Screen name="profile" options={{ title: 'Profile' }} />
         </Stack>

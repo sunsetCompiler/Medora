@@ -34,11 +34,11 @@ export default function InvitationsScreen() {
   );
 
   async function handleAccept(invitation: CaregiverInvitation) {
-    if (!user) return;
+    if (!user?.email) return;
     setRespondingId(invitation.id);
     setError('');
     try {
-      await acceptCaregiverInvitation(invitation.id, user.uid);
+      await acceptCaregiverInvitation(invitation.id);
       setInvitations((prev) => prev.filter((i) => i.id !== invitation.id));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not accept this invitation.');
@@ -90,9 +90,11 @@ export default function InvitationsScreen() {
                   </View>
                   <View className="flex-1">
                     <Text className="text-[15px] font-semibold text-neutral-900">
-                      {inv.inviterName} invited you
+                      {inv.patientName} invited you
                     </Text>
-                    <Text className="text-[13px] text-neutral-500">as their {inv.relationship.toLowerCase() || 'caregiver'}</Text>
+                    <Text className="text-[13px] text-neutral-500">
+                      as their {inv.relationshipType === 'caregiver' ? 'professional caregiver' : (inv.relationshipLabel || 'family member').toLowerCase()}
+                    </Text>
                   </View>
                 </View>
                 <View className="flex-row items-center gap-3">

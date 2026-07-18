@@ -22,6 +22,7 @@ import type {
   InteractionFinding,
   ExtractedPrescriptionMeta,
 } from "@/lib/api/types";
+import type { UserRole, RelationshipType } from "@/lib/types/roles";
 
 /**
  * Maps raw Firestore error codes to messages a user can actually act
@@ -70,6 +71,17 @@ export interface UserProfile {
   reminderPreferences?: ReminderPreferences;
   /** This device's Expo push token — the delivery target for caregiver alerts (missed-dose, appointment, wellness). See lib/notifications/push-token.ts. */
   pushToken?: string;
+  /**
+   * The account's primary role. Absent on any account created before
+   * this field existed — Medora was previously a patient-only app, so
+   * `resolveUserRole()` (lib/types/roles.ts) treats a missing role as
+   * "patient" everywhere it's read, rather than requiring a migration
+   * script or locking existing users out. Once set, firestore.rules
+   * forbids changing it via a client update (see the `role` rule on
+   * `users/{uid}`) — a role is chosen once, at onboarding, not
+   * self-escalated later.
+   */
+  role?: UserRole;
 }
 
 export interface ReminderPreferences {
@@ -84,7 +96,7 @@ const DEFAULT_REMINDER_PREFERENCES: ReminderPreferences = {
 
 export async function createUserProfile(
   uid: string,
-  data: { email: string; displayName: string }
+  data: { email: string; displayName: string; role?: UserRole }
 ): Promise<void> {
   try {
     const ref = doc(firestore, "users", uid);
@@ -92,7 +104,9 @@ export async function createUserProfile(
     if (existing.exists()) return; // don't clobber an existing profile on repeat sign-in
 
     await setDoc(ref, {
-      ...data,
+      email: data.email,
+      displayName: data.displayName,
+      ...(data.role ? { role: data.role } : {}),
       createdAt: serverTimestamp(),
       reminderPreferences: DEFAULT_REMINDER_PREFERENCES,
     });
@@ -466,10 +480,24 @@ export const DEFAULT_CAREGIVER_PERMISSIONS: CaregiverPermissions = {
   receiveWellnessUpdates: false,
 };
 
+/** Professional caregivers default to a broader read grant than family (they're typically the ones actively managing dosing on the patient's behalf); family defaults stay narrower per DEFAULT_CAREGIVER_PERMISSIONS. Both remain fully editable by the patient before or after the relationship is active. */
+export const DEFAULT_PROFESSIONAL_CAREGIVER_PERMISSIONS: CaregiverPermissions = {
+  viewMedicines: true,
+  viewAppointments: true,
+  viewAdherence: true,
+  viewRefillReminders: true,
+  receiveMissedDoseAlerts: true,
+  receiveAppointmentReminders: true,
+  receiveWellnessUpdates: false,
+};
+
 export interface Caregiver {
   id: string;
   name: string;
+  /** Free-text label, e.g. "Daughter" or a professional title — kept for backward compatibility with records created before relationshipType existed. */
   relationship: string;
+  /** "family_member" | "caregiver" — absent on relationships created before this field existed; treat as "family_member" (the only kind the original system supported) when reading legacy records. */
+  relationshipType?: RelationshipType;
   phone?: string;
   email?: string;
   photoUrl?: string;
@@ -485,6 +513,11 @@ export interface Caregiver {
    * flow that populates this.
    */
   caregiverUid?: string;
+}
+
+/** Legacy-safe read of a Caregiver record's relationship type — records created before this field existed only ever supported family invites. */
+export function resolveRelationshipType(caregiver: Pick<Caregiver, "relationshipType">): RelationshipType {
+  return caregiver.relationshipType ?? "family_member";
 }
 
 export async function getCaregivers(uid: string): Promise<Caregiver[]> {
@@ -629,6 +662,9 @@ export interface CaregiverAssignment {
   careRecipientUid: string;
   careRecipientName: string;
   permissions: CaregiverPermissions;
+  relationshipType: RelationshipType;
+  /** e.g. "Father" — only meaningful for relationshipType "family_member". */
+  relationshipLabel: string;
 }
 
 /**
@@ -659,6 +695,8 @@ export async function getCaregiverAssignments(caregiverUid: string): Promise<Car
         careRecipientUid,
         careRecipientName: profile?.displayName || "Medora user",
         permissions: data.permissions,
+        relationshipType: resolveRelationshipType(data),
+        relationshipLabel: data.relationship || "",
       });
     }
     return assignments;

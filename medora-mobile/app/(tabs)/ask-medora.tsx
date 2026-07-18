@@ -16,6 +16,9 @@ import { Sparkles, Send, RotateCcw, ShieldCheck } from 'lucide-react-native';
 
 import { useAssistantStore, type AssistantMessage } from '@/lib/stores/assistant-store';
 import { buildAssistantContext } from '@/lib/assistant/buildAssistantContext';
+import { useAuthStore, useUserRole } from '@/lib/stores/auth-store';
+import { useSelectedPatientStore } from '@/lib/stores/selected-patient-store';
+import { getCaregiverAssignments } from '@/lib/firebase/firestore';
 import { ChatBubble, TypingIndicator, SuggestionCard } from '@/components/ui';
 
 const SUGGESTIONS = [
@@ -33,8 +36,11 @@ const MIN_INPUT_HEIGHT = 40;
 const MAX_INPUT_HEIGHT = 120;
 
 export default function AskMedoraScreen() {
-  const { messages, isSending, hydrate, sendMessage, regenerateLastResponse, clearConversation } =
+  const { messages, isSending, hydrate, sendMessage, regenerateLastResponse, clearConversation, addLocalExchange } =
     useAssistantStore();
+  const role = useUserRole();
+  const user = useAuthStore((s) => s.user);
+  const { assignments, selectedPatientUid, selectPatient, setAssignments } = useSelectedPatientStore();
   const [input, setInput] = useState('');
   const [inputHeight, setInputHeight] = useState(MIN_INPUT_HEIGHT);
   const listRef = useRef<FlatList<AssistantMessage>>(null);
@@ -43,6 +49,17 @@ export default function AskMedoraScreen() {
     hydrate();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    // A family member/caregiver needs to know which patients they're
+    // linked to as soon as they open this screen — not only after
+    // separately visiting the Patients dashboard — otherwise
+    // relational-language resolution ("my father") and the patient
+    // selector above would have nothing to work with yet.
+    if (role !== 'patient' && user) {
+      getCaregiverAssignments(user.uid).then(setAssignments).catch(() => {});
+    }
+  }, [role, user, setAssignments]);
 
   const scrollToEnd = useCallback(() => {
     requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
@@ -62,18 +79,37 @@ export default function AskMedoraScreen() {
       const pending = useAssistantStore.getState().pendingFirstMessage;
       if (pending) {
         useAssistantStore.getState().clearPendingFirstMessage();
-        sendMessage(pending, buildAssistantContext());
+        handleSend(pending);
       }
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [])
   );
 
-  function handleSend(text?: string) {
-    const toSend = text ?? input;
-    if (!toSend.trim() || isSending) return;
+  async function handleSend(text?: string) {
+    const toSend = (text ?? input).trim();
+    if (!toSend || isSending) return;
     setInput('');
     setInputHeight(MIN_INPUT_HEIGHT);
-    sendMessage(toSend, buildAssistantContext());
+
+    const result = await buildAssistantContext(toSend);
+
+    if (result.kind === 'needs-patient-selection') {
+      addLocalExchange(toSend, 'Which patient would you like to ask about? Select one above, then ask again.');
+      return;
+    }
+    if (result.kind === 'ambiguous-patient') {
+      const names = result.candidates.map((c) => c.careRecipientName).join(' or ');
+      addLocalExchange(toSend, `I found more than one match for that — did you mean ${names}? You can also select a patient above.`);
+      return;
+    }
+
+    sendMessage(toSend, result.context);
+  }
+
+  async function handleRegenerate() {
+    const lastUser = [...messages].reverse().find((m) => m.role === 'user');
+    const result = await buildAssistantContext(lastUser?.content ?? '');
+    if (result.kind === 'ready') regenerateLastResponse(result.context);
   }
 
   function handleContentSizeChange(e: NativeSyntheticEvent<TextInputContentSizeChangeEventData>) {
@@ -108,6 +144,30 @@ export default function AskMedoraScreen() {
             </Pressable>
           )}
         </View>
+
+        {role !== 'patient' && assignments.length > 0 && (
+          <View className="mb-3 flex-row flex-wrap gap-2 px-5">
+            {role === 'family_member' && (
+              <Pressable
+                onPress={() => selectPatient(null)}
+                className={`rounded-full border px-3 py-1.5 ${selectedPatientUid === null ? 'border-ink bg-ink' : 'border-neutral-200 bg-white'}`}
+              >
+                <Text className={`text-[12.5px] font-medium ${selectedPatientUid === null ? 'text-white' : 'text-neutral-700'}`}>Myself</Text>
+              </Pressable>
+            )}
+            {assignments.map((a) => (
+              <Pressable
+                key={a.careRecipientUid}
+                onPress={() => selectPatient(a.careRecipientUid)}
+                className={`rounded-full border px-3 py-1.5 ${selectedPatientUid === a.careRecipientUid ? 'border-ink bg-ink' : 'border-neutral-200 bg-white'}`}
+              >
+                <Text className={`text-[12.5px] font-medium ${selectedPatientUid === a.careRecipientUid ? 'text-white' : 'text-neutral-700'}`}>
+                  {a.careRecipientName}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
 
         <View className="mx-5 mb-3 flex-row items-start gap-2 rounded-2xl bg-neutral-100 px-3.5 py-2.5">
           <ShieldCheck size={14} color="#737373" style={{ marginTop: 1 }} />
@@ -144,7 +204,7 @@ export default function AskMedoraScreen() {
               <ChatBubble
                 message={item}
                 canRegenerate={item.role === 'assistant' && index === messages.length - 1 && canRegenerateLast}
-                onRegenerate={() => regenerateLastResponse(buildAssistantContext())}
+                onRegenerate={handleRegenerate}
               />
             )}
             ListFooterComponent={isSending ? <TypingIndicator /> : null}

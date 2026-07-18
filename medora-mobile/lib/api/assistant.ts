@@ -38,6 +38,10 @@ export interface AssistantContext {
     doctorName?: string;
     medicineNames: string[];
   }>;
+  /** Set only when a family member/caregiver is asking about a linked patient rather than themselves — the patient's display name, so the reply can refer to them by name instead of "you". */
+  subjectName?: string;
+  /** Plain-language guidance for that same case: whose data this is, and which categories weren't shared (so the model says "I don't have access to that" instead of guessing or staying silent). */
+  subjectNote?: string;
 }
 
 /** Sends the full message history (so the model has conversational context) plus the person's current medicine context, and returns the assistant's reply. */

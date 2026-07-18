@@ -1,0 +1,37 @@
+name: Missed-dose caregiver alert check
+
+# Optional, genuinely free replacement for the Firebase Cloud
+# Function scheduler Medora can no longer use (Cloud Functions
+# schedulers require the Blaze billing plan; this project stays on
+# the free Spark plan instead). GitHub Actions' scheduled workflows
+# are free for public repos and included in every private repo's free
+# monthly minutes, which comfortably covers a ~15-minute ping.
+#
+# This workflow does nothing until you:
+#   1. Set the repository secrets MISSED_DOSE_CRON_URL (your deployed
+#      medora-backend's full URL to /api/cron/missed-dose-check) and
+#      CRON_SECRET (must match the same env var configured on
+#      medora-backend).
+#   2. Have medora-backend actually deployed somewhere reachable over
+#      the internet — this cannot reach a "localhost" backend.
+# Until both are true, this workflow will simply fail its HTTP call
+# (visible in the Actions tab) rather than silently doing nothing.
+#
+# GitHub's own scheduler is best-effort, not to-the-minute precise —
+# under GitHub-wide load, scheduled runs can be delayed by several
+# minutes. That's an accepted trade-off for a genuinely free scheduler.
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call missed-dose check endpoint
+        run: |
+          curl -sf -X GET \
+            -H "x-cron-secret: ${{ secrets.CRON_SECRET }}" \
+            "${{ secrets.MISSED_DOSE_CRON_URL }}"

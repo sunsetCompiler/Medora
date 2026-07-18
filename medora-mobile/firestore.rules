@@ -5,21 +5,38 @@ rules_version = '2';
 //
 // REQUIRED MANUAL SETUP: deploy this file with
 //   firebase deploy --only firestore:rules
-// before caregiver sharing will actually work — without it, every
-// caregiver-related read/write fails with a real "permission-denied"
-// error (surfaced via toFriendlyError in lib/firebase/firestore.ts),
-// rather than silently showing fake data.
+// before caregiver/family sharing will actually work — without it,
+// every caregiver-related read/write fails with a real
+// "permission-denied" error (surfaced via toFriendlyError in
+// lib/firebase/firestore.ts), rather than silently showing fake data.
 //
-// Data model this depends on: when a caregiver invitation is accepted
-// (lib/firebase/caregiverInvitations.ts), the resulting record at
-// users/{ownerUid}/caregivers/{caregiverUid} uses the CAREGIVER's own
-// uid as its document id. That's what makes
-// get(/databases/$(database)/documents/users/$(ownerUid)/caregivers/$(request.auth.uid))
+// Data model this depends on: when a relationship request (family
+// member OR professional caregiver, either direction — see
+// lib/firebase/caregiverInvitations.ts) is accepted/approved, the
+// resulting record at users/{patientUid}/caregivers/{linkedUid} uses
+// the LINKED PERSON's own uid as its document id. That's what makes
+// get(/databases/$(database)/documents/users/$(patientUid)/caregivers/$(request.auth.uid))
 // below a single, cheap, correct way to check "is the requester an
-// accepted caregiver for this owner, and with which permissions" —
-// Firestore rules can't do an arbitrary field-value query, only exact
-// path lookups, so the data model was shaped around that constraint
-// rather than working around it with a less secure rule.
+// accepted family member/caregiver for this patient, and with which
+// permissions" — Firestore rules can't do an arbitrary field-value
+// query, only exact path lookups, so the data model is shaped around
+// that constraint rather than a less secure rule.
+//
+// Security invariants enforced below (see the three-role
+// implementation report for the full reasoning):
+//  - A user can set their own `role` once; they can never change it
+//    afterward via a client write (no self-escalation).
+//  - A relationship only ever exists once the PATIENT has approved it
+//    (or the invitee accepted a patient-sent invite) — never before.
+//  - Only the patient may write permissions/relationship records under
+//    their own account; a caregiver/family member can only read their
+//    own single entry there.
+//  - A pending invitation/request can only transition to "accepted" by
+//    the side that isn't the one who needs to approve it: an invitee
+//    accepts a patient-sent invite; a PATIENT approves a linked-user-
+//    initiated request. Neither side can approve their own request.
+//  - Every other field on an invitation is immutable once created —
+//    only status/respondedAt/linkedUid may change.
 // ============================================================
 
 function isSignedIn() {
@@ -44,15 +61,68 @@ function hasCaregiverPermission(uid, field) {
     callerCaregiverRecord(uid).data.permissions[field] == true;
 }
 
+// A profile's `role` may be set once (on create, or on a later update
+// that fills in a previously-absent role for a pre-3-role-system
+// account) but never changed once present — this is what stops a user
+// from writing role: "patient" -> role: "caregiver" to try to gain
+// access to someone else's data via a different code path.
+function roleIsImmutable() {
+  return !('role' in resource.data) || !('role' in request.resource.data) ||
+    request.resource.data.role == resource.data.role;
+}
+
+// --- caregiverInvitations helpers: field names accepted from BOTH the
+// current schema and pre-3-role-system documents (see
+// lib/firebase/caregiverInvitations.ts's normalizeInvitation, which
+// mirrors this exact mapping client-side). ---
+
+function invPatientUid(inv) {
+  return ('patientUid' in inv) ? inv.patientUid : inv.inviterUid;
+}
+
+function invLinkedEmail(inv) {
+  return ('linkedEmail' in inv) ? inv.linkedEmail : inv.caregiverEmail;
+}
+
+function invDirection(inv) {
+  return ('direction' in inv) ? inv.direction : 'patient_initiated';
+}
+
+function isInvitationPatient(inv) {
+  return isSignedIn() && invPatientUid(inv) == request.auth.uid;
+}
+
+function isInvitationLinkedParty(inv) {
+  return isSignedIn() && (
+    (('linkedUid' in inv) && inv.linkedUid == request.auth.uid) ||
+    (('caregiverUid' in inv) && inv.caregiverUid == request.auth.uid) ||
+    invLinkedEmail(inv) == request.auth.token.email
+  );
+}
+
+function invIsPending(inv) {
+  return inv.status == 'pending';
+}
+
+function invNotExpired(inv) {
+  return !('expiresAt' in inv) || inv.expiresAt == null || inv.expiresAt > request.time;
+}
+
+function invOnlyResponseFieldsChanged() {
+  return request.resource.data.diff(resource.data).affectedKeys()
+    .hasOnly(['status', 'respondedAt', 'linkedUid', 'caregiverUid']);
+}
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
     match /users/{uid} {
-      // Any accepted caregiver may read the owner's basic profile
-      // (display name, etc.) — see the module doc above for why this
-      // isn't narrowed to a field subset in this delivery.
+      // Any accepted family member/caregiver may read the patient's
+      // basic profile (display name, etc.) — see the module doc above
+      // for why this isn't narrowed to a field subset in this delivery.
       allow read: if isOwner(uid) || isAcceptedCaregiver(uid);
-      allow write: if isOwner(uid);
+      allow create: if isOwner(uid);
+      allow update: if isOwner(uid) && roleIsImmutable();
 
       match /medicines/{medicineId} {
         allow read: if isOwner(uid) ||
@@ -83,29 +153,32 @@ service cloud.firestore {
       }
 
       match /emergency/{docId} {
-        // Deliberately owner-only — not shared with caregivers in this delivery.
+        // Deliberately owner-only — never shared with family/caregivers.
         allow read, write: if isOwner(uid);
       }
 
       match /caregivers/{caregiverId} {
-        // The owner manages their own caregiver list. A caregiver may
-        // read only their OWN record (to see their own granted
-        // permissions) — matched by the record's document id, which
-        // equals their uid (see the module doc above).
+        // The patient manages their own relationship list — this is the
+        // ONLY place permissions/relationship records are created or
+        // changed, and only the patient may do it (never the linked
+        // person themselves, even for their own entry: they may READ
+        // their own granted permissions, never edit them).
         allow read: if isOwner(uid) || (isSignedIn() && caregiverId == request.auth.uid);
         allow write: if isOwner(uid);
       }
 
       match /missedDoseAlerts/{alertId} {
-        // Written only by the Cloud Function via the Admin SDK, which
-        // bypasses these rules entirely — no client ever needs access.
+        // Written only by medora-backend's Admin SDK (see
+        // /api/cron/missed-dose-check), which bypasses these rules
+        // entirely — no client ever needs access.
         allow read, write: if false;
       }
     }
 
     // Email -> uid lookup, used to check "does this email have a
-    // Medora account" when sending an invitation. Single-document
-    // reads only — never listable/enumerable.
+    // Medora account" when sending an invitation or connection
+    // request. Single-document reads only — never listable/enumerable,
+    // so a stranger can't harvest which emails have accounts.
     match /usersByEmail/{email} {
       allow get: if isSignedIn();
       allow list: if false;
@@ -113,14 +186,43 @@ service cloud.firestore {
     }
 
     match /caregiverInvitations/{invitationId} {
-      allow read: if isSignedIn() &&
-        (resource.data.inviterUid == request.auth.uid ||
-         resource.data.caregiverEmail == request.auth.token.email);
-      allow create: if isSignedIn() && request.resource.data.inviterUid == request.auth.uid;
-      allow update: if isSignedIn() &&
-        (resource.data.caregiverEmail == request.auth.token.email ||
-         resource.data.inviterUid == request.auth.uid);
-      allow delete: if isSignedIn() && resource.data.inviterUid == request.auth.uid;
+      allow read: if isInvitationPatient(resource.data) || isInvitationLinkedParty(resource.data);
+
+      allow create: if isSignedIn() && (
+        (request.resource.data.direction == 'patient_initiated' &&
+         request.resource.data.patientUid == request.auth.uid) ||
+        (request.resource.data.direction == 'linked_user_initiated' &&
+         request.resource.data.linkedUid == request.auth.uid)
+      );
+
+      // The PATIENT: approves/declines a request made TO them, or
+      // declines/cancels an invitation they themselves sent. A patient
+      // can never set status "accepted" on their OWN outgoing
+      // (patient_initiated) invitation — only the invitee can accept
+      // that, which is what stops "approve your own unauthorized
+      // request" from applying in reverse.
+      allow update: if isInvitationPatient(resource.data) &&
+        invIsPending(resource.data) && invNotExpired(resource.data) &&
+        invOnlyResponseFieldsChanged() &&
+        (
+          (invDirection(resource.data) == 'linked_user_initiated' &&
+           request.resource.data.status in ['accepted', 'declined']) ||
+          (invDirection(resource.data) == 'patient_initiated' &&
+           request.resource.data.status in ['declined', 'revoked'])
+        );
+
+      // The INVITEE: accepts/declines a patient-initiated invitation
+      // addressed to them. They can never accept a linked_user_initiated
+      // request themselves — only the patient can approve that.
+      allow update: if isInvitationLinkedParty(resource.data) &&
+        invIsPending(resource.data) && invNotExpired(resource.data) &&
+        invOnlyResponseFieldsChanged() &&
+        invDirection(resource.data) == 'patient_initiated' &&
+        request.resource.data.status in ['accepted', 'declined'] &&
+        (request.resource.data.linkedUid == request.auth.uid ||
+         !('linkedUid' in request.resource.data.diff(resource.data).affectedKeys()));
+
+      allow delete: if isInvitationPatient(resource.data);
     }
   }
 }
