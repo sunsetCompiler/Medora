@@ -174,7 +174,23 @@ service cloud.firestore {
         // changed, and only the patient may do it (never the linked
         // person themselves, even for their own entry: they may READ
         // their own granted permissions, never edit them).
-        allow read: if isOwner(uid) || (isSignedIn() && caregiverId == request.auth.uid);
+        //
+        // Checks BOTH the document id (caregiverId, always set to the
+        // linked person's own uid by application code — see
+        // lib/firebase/caregiverInvitations.ts's createActiveRelationship)
+        // AND the `caregiverUid` field with the same value. The second
+        // check is what makes getCaregiverAssignments()'s collection-
+        // group query (`collectionGroup(caregivers).where("caregiverUid",
+        // "==", uid)`, in lib/firebase/firestore.ts — the "Your
+        // Patients"/"People I Support" screen) reliably authorize: a
+        // security rule matching a query's own filter FIELD is the
+        // well-established safe pattern for Firestore to validate a
+        // collection-group list query against; matching only a path
+        // segment the query never filters on is not. Both checks are
+        // scoped to the exact same uid either way — this does not admit
+        // any caller who wasn't already the accepted caregiver.
+        allow read: if isOwner(uid) ||
+          (isSignedIn() && (caregiverId == request.auth.uid || resource.data.caregiverUid == request.auth.uid));
         allow write: if isOwner(uid);
       }
 

@@ -90,6 +90,25 @@ function expiryTimestamp(from: Date = new Date()): Timestamp {
 }
 
 /**
+ * Firestore's client SDK throws ("Unsupported field value: undefined")
+ * rather than silently accepting one — `setDoc()` calls below must
+ * never receive a plain `undefined`, which is exactly what
+ * `existingAccount?.uid` produces for a not-yet-a-Medora-user
+ * invitee (the ENTIRE point of this feature: you must be able to
+ * invite someone with no account yet). Nulling it out — a real,
+ * deliberate "no account linked yet" representation Firestore
+ * happily stores — is what fixes that crash without requiring an
+ * account to exist up front.
+ */
+function nullifyUndefined<T extends Record<string, unknown>>(value: T): T {
+  const result = { ...value };
+  for (const key of Object.keys(result)) {
+    if (result[key] === undefined) (result as Record<string, unknown>)[key] = null;
+  }
+  return result;
+}
+
+/**
  * Normalizes any document in `caregiverInvitations` — old (pre-roles)
  * or new — into the current CaregiverInvitation shape, so every reader
  * only ever has to deal with one set of field names. Old documents
@@ -244,7 +263,7 @@ export async function sendCaregiverInvitation(
   };
 
   await setDoc(doc(firestore, "caregiverInvitations", id), {
-    ...invitation,
+    ...nullifyUndefined(invitation),
     createdAt: serverTimestamp(),
     expiresAt: expiryTimestamp(now),
   });
@@ -322,7 +341,7 @@ export async function requestPatientConnection(
   };
 
   await setDoc(doc(firestore, "caregiverInvitations", id), {
-    ...invitation,
+    ...nullifyUndefined(invitation),
     createdAt: serverTimestamp(),
     expiresAt: expiryTimestamp(now),
   });

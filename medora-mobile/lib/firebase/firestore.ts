@@ -15,7 +15,7 @@ import {
   Timestamp,
   FirestoreError,
 } from "firebase/firestore";
-import { firestore } from "./config";
+import { firestore, auth } from "./config";
 import type {
   Medicine,
   MedicationSchedule,
@@ -29,13 +29,22 @@ import type { UserRole, RelationshipType } from "@/lib/types/roles";
  * on, rather than surfacing "FirebaseError: 7 PERMISSION_DENIED: ..."
  * verbatim in the UI. Every exported function below routes its errors
  * through this so no screen has to know Firestore's error codes.
+ *
+ * "permission-denied" specifically used to always say "try signing in
+ * again" — misleading for an already-authenticated user hitting a
+ * genuine rules/data mismatch (e.g. the "Your Patients" screen's
+ * collection-group query), which has nothing to do with their session
+ * being invalid. `auth.currentUser` is checked to tell those apart:
+ * only a truly missing session gets the reauthentication suggestion.
  */
 function toFriendlyError(err: unknown): Error {
   const code = (err as FirestoreError)?.code;
 
   switch (code) {
     case "permission-denied":
-      return new Error("You don't have permission to do that. Try signing in again.");
+      return auth.currentUser
+        ? new Error("You don't have access to that.")
+        : new Error("You don't have permission to do that. Try signing in again.");
     case "unavailable":
     case "deadline-exceeded":
       return new Error("You appear to be offline. Please check your connection and try again.");
@@ -115,12 +124,18 @@ export async function createUserProfile(
   data: { email: string; displayName: string; role?: UserRole }
 ): Promise<void> {
   try {
+    const normalizedEmail = data.email.trim().toLowerCase();
     const ref = doc(firestore, "users", uid);
     const existing = await getDoc(ref);
     if (existing.exists()) return; // don't clobber an existing profile on repeat sign-in
 
     await setDoc(ref, {
-      email: data.email,
+      // Stored normalized (not verbatim as typed/returned by the auth
+      // provider) so every later comparison — the invitation lookup
+      // below, dedupe checks, self-invite checks — can always compare
+      // like-for-like without each caller re-normalizing a value that
+      // should have been consistent from the start.
+      email: normalizedEmail,
       displayName: data.displayName,
       ...(data.role ? { role: data.role } : {}),
       createdAt: serverTimestamp(),
@@ -135,7 +150,7 @@ export async function createUserProfile(
     // allow any authenticated user to READ (never list/enumerate,
     // never write another uid's) this specific document by its exact
     // id — see firestore.rules.
-    await setDoc(doc(firestore, "usersByEmail", data.email.trim().toLowerCase()), {
+    await setDoc(doc(firestore, "usersByEmail", normalizedEmail), {
       uid,
       displayName: data.displayName,
     });
@@ -153,6 +168,48 @@ export async function findUserByEmail(
     return snap.exists() ? (snap.data() as { uid: string; displayName: string }) : null;
   } catch (err) {
     throw toFriendlyError(err);
+  }
+}
+
+/**
+ * Self-heals the email -> uid lookup for the CURRENTLY authenticated
+ * account. Exists because `usersByEmail` was added after this app
+ * already had real accounts, so some existing accounts have a
+ * `users/{uid}` profile with a real email but no corresponding
+ * `usersByEmail/{email}` document — invisible to `findUserByEmail`,
+ * which is exactly why "Connect to a Patient"/"Invite Someone" can
+ * fail to find a genuinely existing account. Safe to call on every
+ * login: it only ever writes the CALLER's own uid under their own
+ * email (satisfies firestore.rules' `usersByEmail` write rule
+ * unconditionally), is idempotent, and never touches anyone else's
+ * data. `email` should be the account's real, authoritative address —
+ * pass Firebase Auth's own `user.email`, not a possibly-stale
+ * Firestore field.
+ */
+export async function ensureUserEmailIndexed(uid: string, email: string): Promise<void> {
+  const normalizedEmail = email.trim().toLowerCase();
+  if (!normalizedEmail) return;
+
+  try {
+    const [profileSnap, indexSnap] = await Promise.all([
+      getDoc(doc(firestore, "users", uid)),
+      getDoc(doc(firestore, "usersByEmail", normalizedEmail)),
+    ]);
+
+    const displayName = (profileSnap.data()?.displayName as string | undefined) ?? "";
+    const indexedUid = indexSnap.data()?.uid as string | undefined;
+
+    const writes: Promise<unknown>[] = [];
+    if (indexedUid !== uid) {
+      writes.push(setDoc(doc(firestore, "usersByEmail", normalizedEmail), { uid, displayName }));
+    }
+    if (profileSnap.exists() && profileSnap.data()?.email !== normalizedEmail) {
+      writes.push(setDoc(doc(firestore, "users", uid), { email: normalizedEmail }, { merge: true }));
+    }
+    await Promise.all(writes);
+  } catch {
+    // Best-effort self-heal — never blocks app startup, and the next
+    // session tries again if this one couldn't reach Firestore.
   }
 }
 

@@ -336,6 +336,12 @@ export default function FamilyScreen() {
                         We couldn&apos;t deliver the invitation email — ask them to check their email is correct.
                       </Text>
                     )}
+                    {inv.emailStatus === 'sent_test_sender' && (
+                      <Text className="mt-0.5 text-[11.5px] font-medium text-amber-600">
+                        Sent from a shared test address — it may not reach every inbox reliably. If
+                        they don&apos;t see it, share the invite link with them directly.
+                      </Text>
+                    )}
                   </View>
                   <Pressable
                     onPress={() => handleCancelInvitation(inv.id)}

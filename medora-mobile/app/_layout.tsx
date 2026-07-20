@@ -15,6 +15,7 @@ import { subscribeToAuthChanges } from '@/lib/firebase/auth';
 import { ModalCloseButton } from '@/components/ui/modal-close-button';
 import { hasCompletedOnboarding } from '@/lib/onboarding-storage';
 import { getPendingInvitationsForEmail } from '@/lib/firebase/caregiverInvitations';
+import { ensureUserEmailIndexed } from '@/lib/firebase/firestore';
 import { registerPushToken } from '@/lib/notifications/push-token';
 import {
   registerForNotifications,
@@ -198,6 +199,17 @@ export default function RootLayout() {
     // never blocks anything else in the app.
     if (user?.uid) registerPushToken(user.uid).catch(() => {});
   }, [user?.uid]);
+
+  useEffect(() => {
+    // Self-heals the email -> uid lookup ("usersByEmail") that
+    // "Connect to a Patient" / "Invite Someone" depend on to find an
+    // existing account by email — accounts created before this lookup
+    // existed have a real profile but no corresponding lookup
+    // document, which is exactly what made a genuinely existing
+    // patient email come back "not found." Cheap, idempotent, and
+    // scoped to only ever write this account's OWN uid/email.
+    if (user?.uid && user.email) ensureUserEmailIndexed(user.uid, user.email).catch(() => {});
+  }, [user?.uid, user?.email]);
 
   if (isInitializing || !deviceIntroChecked || !displaySizeHydrated || !accessibilityHydrated || (user && isProfileLoading)) {
     return (
