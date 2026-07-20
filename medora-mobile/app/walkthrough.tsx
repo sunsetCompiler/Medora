@@ -6,6 +6,7 @@ import { ScanLine, LayoutList, BellRing } from 'lucide-react-native';
 
 import { markWalkthroughSeen } from '@/lib/onboarding-storage';
 import { useAuthStore } from '@/lib/stores/auth-store';
+import { markWalkthroughSeenInProfile } from '@/lib/firebase/firestore';
 import { Button } from '@/components/ui';
 
 const STEPS = [
@@ -34,22 +35,30 @@ const STEPS = [
  */
 export default function WalkthroughScreen() {
   const uid = useAuthStore((s) => s.user?.uid);
+  const patchProfile = useAuthStore((s) => s.patchProfile);
   const [step, setStep] = useState(0);
   const isLast = step === STEPS.length - 1;
   const current = STEPS[step];
 
+  async function finish() {
+    if (uid) {
+      await markWalkthroughSeen(uid); // fast local cache
+      await markWalkthroughSeenInProfile(uid).catch(() => {}); // authoritative
+      patchProfile({ hasSeenWalkthrough: true });
+    }
+    router.replace('/(tabs)');
+  }
+
   async function handleNext() {
     if (isLast) {
-      if (uid) await markWalkthroughSeen(uid);
-      router.replace('/(tabs)');
+      await finish();
       return;
     }
     setStep((s) => s + 1);
   }
 
   async function handleSkip() {
-    if (uid) await markWalkthroughSeen(uid);
-    router.replace('/(tabs)');
+    await finish();
   }
 
   return (

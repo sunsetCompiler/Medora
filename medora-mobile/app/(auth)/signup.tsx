@@ -4,8 +4,31 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Link, router } from 'expo-router';
 
 import { signUpWithEmail } from '@/lib/firebase/auth';
+import { updateUserProfileFields } from '@/lib/firebase/firestore';
+import { getPendingRole, clearPendingRole } from '@/lib/pending-role';
+import { getPendingInvite } from '@/lib/pending-invite';
 import { useGoogleAuth } from '@/lib/hooks/use-google-auth';
 import { Button, TextField, ErrorBanner } from '@/components/ui';
+
+/**
+ * Applies whichever role was already determined before reaching this
+ * screen — a patient's invitation link (case A/B of the family/
+ * caregiver flow) always wins if present, since it's the most
+ * specific signal; otherwise the role drafted on app/role-selection.tsx.
+ * Falls back to "patient" only if someone reaches signup with neither
+ * (e.g. a direct deep link) — never blocks account creation on a
+ * missing draft.
+ */
+async function applyDraftedRole(uid: string): Promise<void> {
+  const invite = await getPendingInvite();
+  if (invite) {
+    await updateUserProfileFields(uid, { role: invite.relationshipType });
+    return;
+  }
+  const draftedRole = await getPendingRole();
+  await updateUserProfileFields(uid, { role: draftedRole ?? 'patient' });
+  await clearPendingRole();
+}
 
 export default function SignUpScreen() {
   const [name, setName] = useState('');
@@ -32,7 +55,12 @@ export default function SignUpScreen() {
     setError('');
     setLoading(true);
     try {
-      await signUpWithEmail(email.trim(), password, name.trim());
+      const user = await signUpWithEmail(email.trim(), password, name.trim());
+      await applyDraftedRole(user.uid).catch(() => {
+        // Non-fatal — app/_layout.tsx's bootstrap routing will send an
+        // account with no role to /role-selection as a fallback, so
+        // this is never silently left unresolved.
+      });
       router.replace('/(tabs)');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create your account. Please try again.');

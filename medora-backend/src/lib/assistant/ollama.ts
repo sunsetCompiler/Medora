@@ -1,12 +1,35 @@
 import "server-only";
 import { Ollama } from "ollama";
+import Anthropic from "@anthropic-ai/sdk";
 import type { RetrievedMedicine } from "./searchMedicine";
 
-const client = new Ollama({
+/**
+ * Provider selection: Ollama's default host is localhost, which only
+ * ever resolves to a real model on a developer's own machine — a
+ * deployed serverless backend (Netlify, Vercel, etc.) has no such
+ * process to talk to, so every chat request would fail with a
+ * connection error in production unless OLLAMA_HOST is pointed at a
+ * real, separately-hosted Ollama server (which most deployments won't
+ * have).
+ *
+ * Rather than leave Ask Medora silently broken in production, this
+ * uses Anthropic — already a first-class, already-configured
+ * dependency in this exact codebase (src/lib/ai/extractMedicinesWithAI.ts
+ * uses the same ANTHROPIC_API_KEY for real prescription extraction) —
+ * whenever that key is present, which is the realistic production
+ * path. Ollama remains the default for local development (no key
+ * needed, matches how this file always worked), so nothing about the
+ * existing dev workflow changes.
+ */
+const USE_ANTHROPIC = Boolean(process.env.ANTHROPIC_API_KEY);
+
+const ollamaClient = new Ollama({
   host: process.env.OLLAMA_HOST || "http://127.0.0.1:11434",
 });
+const OLLAMA_MODEL = process.env.OLLAMA_MODEL || "qwen2.5:3b";
 
-const MODEL = process.env.OLLAMA_MODEL || "qwen2.5:3b";
+const anthropicClient = USE_ANTHROPIC ? new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY }) : null;
+const ANTHROPIC_MODEL = process.env.ANTHROPIC_MODEL || "claude-sonnet-5";
 
 function buildMedicineContext(medicines: RetrievedMedicine[]) {
   if (!medicines.length) {
@@ -141,8 +164,21 @@ Medicine Information
 ${medicineContext}
 `;
 
-  const response = await client.chat({
-    model: MODEL,
+  if (anthropicClient) {
+    const response = await anthropicClient.messages.create({
+      model: ANTHROPIC_MODEL,
+      max_tokens: 500,
+      system: systemPrompt,
+      messages: [{ role: "user", content: question }],
+    });
+    const textBlock = response.content.find(
+      (block): block is Anthropic.TextBlock => block.type === "text"
+    );
+    return (textBlock?.text ?? "I couldn't find reliable information about that medicine.").trim();
+  }
+
+  const response = await ollamaClient.chat({
+    model: OLLAMA_MODEL,
     stream: false,
     messages: [
       {

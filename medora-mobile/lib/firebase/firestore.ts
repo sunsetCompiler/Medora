@@ -82,6 +82,22 @@ export interface UserProfile {
    * self-escalated later.
    */
   role?: UserRole;
+  /**
+   * The AUTHORITATIVE "has this account finished mandatory onboarding"
+   * signal — set once, at the end of app/onboarding-profile.tsx. This
+   * (not a local AsyncStorage flag) is what app/_layout.tsx's startup
+   * routing checks, specifically because a local flag can be wiped
+   * (app reinstall, Expo Go reset, cleared storage) while the account
+   * itself remains fully set up — a returning, already-onboarded user
+   * must never be routed back through onboarding just because this
+   * device's cache was cleared. See lib/onboarding-storage.ts for the
+   * local cache these fields are mirrored into for fast/offline reads.
+   */
+  onboardingCompletedAt?: Timestamp;
+  /** Authoritative Terms & Privacy acceptance for this account — same reasoning as onboardingCompletedAt above. */
+  termsAcceptedAt?: Timestamp;
+  /** Authoritative "has this account seen the post-onboarding feature walkthrough" — same reasoning as onboardingCompletedAt above. */
+  hasSeenWalkthrough?: boolean;
 }
 
 export interface ReminderPreferences {
@@ -179,6 +195,33 @@ export async function updateUserProfileFields(
 ): Promise<void> {
   try {
     await setDoc(doc(firestore, "users", uid), changes, { merge: true });
+  } catch (err) {
+    throw toFriendlyError(err);
+  }
+}
+
+/** Marks mandatory onboarding complete AUTHORITATIVELY, in Firestore — see UserProfile.onboardingCompletedAt's doc comment for why this (not just a local flag) is the source of truth app/_layout.tsx routes on. */
+export async function markOnboardingCompletedInProfile(uid: string): Promise<void> {
+  try {
+    await setDoc(doc(firestore, "users", uid), { onboardingCompletedAt: serverTimestamp() }, { merge: true });
+  } catch (err) {
+    throw toFriendlyError(err);
+  }
+}
+
+/** Marks Terms & Privacy accepted AUTHORITATIVELY, in Firestore, for this specific account. */
+export async function markTermsAcceptedInProfile(uid: string): Promise<void> {
+  try {
+    await setDoc(doc(firestore, "users", uid), { termsAcceptedAt: serverTimestamp() }, { merge: true });
+  } catch (err) {
+    throw toFriendlyError(err);
+  }
+}
+
+/** Marks the feature walkthrough seen AUTHORITATIVELY, in Firestore, for this specific account. */
+export async function markWalkthroughSeenInProfile(uid: string): Promise<void> {
+  try {
+    await setDoc(doc(firestore, "users", uid), { hasSeenWalkthrough: true }, { merge: true });
   } catch (err) {
     throw toFriendlyError(err);
   }

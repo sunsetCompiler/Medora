@@ -132,7 +132,7 @@ export default function LoginScreen() {
 
           <View className="mt-8 flex-row items-center justify-center gap-1.5">
             <Text className="text-[15px] text-neutral-500">Don&apos;t have an account?</Text>
-            <Link href="/(auth)/signup" asChild>
+            <Link href="/role-selection" asChild>
               <Pressable hitSlop={8}>
                 <Text className="text-[15px] font-semibold text-neutral-900">Sign up</Text>
               </Pressable>

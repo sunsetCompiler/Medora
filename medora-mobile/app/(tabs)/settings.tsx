@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { View, Text, Switch } from 'react-native';
+import { View, Text, Switch, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { User, Bell, LogOut, Eye, Users, CalendarClock, Mail, LayoutDashboard, HeartPulse } from 'lucide-react-native';
@@ -47,7 +47,11 @@ export default function SettingsScreen() {
 
   return (
     <SafeAreaView className="flex-1 bg-canvas" edges={['top', 'left', 'right']}>
-      <View className="flex-1 px-5">
+      <ScrollView
+        className="flex-1 px-5"
+        contentContainerClassName="pb-16"
+        showsVerticalScrollIndicator={false}
+      >
         <View className="mt-3">
           <PageHeading kicker="SETTINGS" title="Settings" />
         </View>
@@ -136,7 +140,7 @@ export default function SettingsScreen() {
             onPress={handleSignOut}
           />
         </View>
-      </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }

@@ -101,7 +101,13 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
       const next = [...get().messages, assistantMessage];
       set({ messages: next, isSending: false });
       persist(next);
-    } catch {
+    } catch (err) {
+      // The user only ever sees FAILURE_MESSAGE below — this is purely
+      // for a developer looking at Metro/device logs to see the real
+      // cause (e.g. the backend's actual HTTP status/error) instead of
+      // having to guess why every message fails identically.
+      console.error("[medora] Ask Medora request failed:", err instanceof Error ? err.message : err);
+
       const failureMessage: AssistantMessage = {
         id: Crypto.randomUUID(),
         role: "assistant",
@@ -143,7 +149,13 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
       const next = [...get().messages, assistantMessage];
       set({ messages: next, isSending: false });
       persist(next);
-    } catch {
+    } catch (err) {
+      // The user only ever sees FAILURE_MESSAGE below — this is purely
+      // for a developer looking at Metro/device logs to see the real
+      // cause (e.g. the backend's actual HTTP status/error) instead of
+      // having to guess why every message fails identically.
+      console.error("[medora] Ask Medora request failed:", err instanceof Error ? err.message : err);
+
       const failureMessage: AssistantMessage = {
         id: Crypto.randomUUID(),
         role: "assistant",

@@ -2,25 +2,40 @@ import { useState } from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
+import { Timestamp } from 'firebase/firestore';
 import { Check, FileText } from 'lucide-react-native';
 
-import { markOnboardingComplete, markAgreedToTerms } from '@/lib/onboarding-storage';
+import { markAgreedToTerms } from '@/lib/onboarding-storage';
+import { useAuthStore } from '@/lib/stores/auth-store';
+import { markTermsAcceptedInProfile } from '@/lib/firebase/firestore';
 import { Button } from '@/components/ui';
 
 /**
- * The final onboarding step. Login is not reachable until the person
- * explicitly checks the agreement box and taps Continue — this is what
- * actually gates access, not just the presence of the Terms/Privacy
- * screens themselves.
+ * Runs AFTER account creation now (Part 1 of the auth/onboarding
+ * rewrite) — acceptance is tied to a real account (Firestore
+ * `termsAcceptedAt`, authoritative), not just a device-wide local
+ * flag. That's the direct fix for the reported bug where an already-
+ * onboarded, already-agreed account got shown this screen again after
+ * local storage was cleared: a per-account Firestore field survives
+ * that; a device-only flag never could.
  */
 export default function AgreementScreen() {
+  const user = useAuthStore((s) => s.user);
+  const patchProfile = useAuthStore((s) => s.patchProfile);
   const [agreed, setAgreed] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   async function handleContinue() {
-    if (!agreed) return;
-    await markAgreedToTerms();
-    await markOnboardingComplete();
-    router.replace('/(auth)/login');
+    if (!agreed || !user) return;
+    setSaving(true);
+    try {
+      await markAgreedToTerms(); // fast local cache
+      await markTermsAcceptedInProfile(user.uid).catch(() => {}); // authoritative
+      patchProfile({ termsAcceptedAt: Timestamp.now() });
+      router.replace('/walkthrough');
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -74,7 +89,7 @@ export default function AgreementScreen() {
             </Text>
           </Pressable>
 
-          <Button label="Continue" onPress={handleContinue} disabled={!agreed} />
+          <Button label={saving ? 'Saving...' : 'Continue'} loading={saving} onPress={handleContinue} disabled={!agreed} />
         </View>
       </View>
     </SafeAreaView>

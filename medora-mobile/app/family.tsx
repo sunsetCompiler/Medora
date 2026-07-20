@@ -177,8 +177,10 @@ export default function FamilyScreen() {
       <ScrollView className="flex-1 px-5 pt-4" contentContainerClassName="pb-10" keyboardShouldPersistTaps="handled">
         <Text className="text-[26px] font-bold tracking-tight text-neutral-900">Family & Caregivers</Text>
         <Text className="mt-2 text-[14px] leading-5 text-neutral-500">
-          Invite a trusted family member or professional caregiver and choose exactly what they can see.
-          Access only becomes active once it&apos;s accepted.
+          This is where you, as the person being cared for, invite a trusted family member or
+          professional caregiver to see your information. Choose exactly what they can see — access
+          only becomes active once it&apos;s accepted. (Looking to request access to someone
+          else&apos;s account instead? Use &ldquo;Connect to a Patient&rdquo; from Settings.)
         </Text>
 
         <View className="mt-5 flex-row items-center gap-3">

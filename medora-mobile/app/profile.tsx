@@ -19,16 +19,28 @@ export default function ProfileScreen() {
   const [isVerified, setIsVerified] = useState(user?.emailVerified ?? false);
   const [checkingVerification, setCheckingVerification] = useState(false);
   const [resendSent, setResendSent] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
 
   useEffect(() => {
     setIsVerified(user?.emailVerified ?? false);
   }, [user]);
+
+  // A 30-second cooldown rather than a permanent one-time disable —
+  // Firebase's own email delivery is sometimes slow, delayed, or lands
+  // in spam, and someone who genuinely didn't receive it needs to be
+  // able to try again without leaving and reopening this screen.
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setInterval(() => setResendCooldown((s) => Math.max(0, s - 1)), 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
 
   async function handleResendVerification() {
     setError('');
     try {
       await resendVerificationEmail();
       setResendSent(true);
+      setResendCooldown(30);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not send a verification email.');
     }
@@ -150,10 +162,10 @@ export default function ProfileScreen() {
               <View className="mt-1 flex-row items-center gap-2">
                 <View className="flex-1">
                   <Button
-                    label={resendSent ? 'Email sent' : 'Resend email'}
+                    label={resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend email'}
                     variant="secondary"
                     size="md"
-                    disabled={resendSent}
+                    disabled={resendCooldown > 0}
                     onPress={handleResendVerification}
                   />
                 </View>
@@ -167,6 +179,12 @@ export default function ProfileScreen() {
                 </View>
               </View>
             )}
+            {!isVerified && resendSent ? (
+              <Text className="mt-1 text-[12.5px] text-neutral-500">
+                Sent to {user?.email}. If it doesn&apos;t arrive in a few minutes, check your spam
+                folder before requesting another.
+              </Text>
+            ) : null}
             {error ? <ErrorBanner message={error} /> : null}
           </Card>
         </View>

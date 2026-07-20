@@ -78,8 +78,11 @@ export default function ConnectPatientScreen() {
       <ScrollView className="flex-1 px-5 pt-4" contentContainerClassName="pb-10" keyboardShouldPersistTaps="handled">
         <Text className="text-[26px] font-bold tracking-tight text-neutral-900">Connect to a Patient</Text>
         <Text className="mt-2 text-[14px] leading-5 text-neutral-500">
-          Enter the patient&apos;s Medora account email. They&apos;ll need to approve your request before you
-          can see anything of theirs — nothing is shared automatically.
+          This is where you, as a family member or professional caregiver, request access to someone
+          else&apos;s Medora account. Enter the patient&apos;s Medora account email — they&apos;ll need to
+          approve your request before you can see anything of theirs; nothing is shared automatically.
+          (Are you the patient, inviting someone to support you instead? Use &ldquo;Family &amp;
+          Caregivers&rdquo; from Settings.)
         </Text>
 
         <Card className="mt-5 gap-4">

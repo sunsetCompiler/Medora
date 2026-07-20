@@ -15,7 +15,7 @@ rules_version = '2';
 // lib/firebase/caregiverInvitations.ts) is accepted/approved, the
 // resulting record at users/{patientUid}/caregivers/{linkedUid} uses
 // the LINKED PERSON's own uid as its document id. That's what makes
-// get(/databases/(default)/documents/users/$(patientUid)/caregivers/$(request.auth.uid))
+// get(/databases/$(database)/documents/users/$(patientUid)/caregivers/$(request.auth.uid))
 // below a single, cheap, correct way to check "is the requester an
 // accepted family member/caregiver for this patient, and with which
 // permissions" — Firestore rules can't do an arbitrary field-value
@@ -45,32 +45,6 @@ function isSignedIn() {
 
 function isOwner(uid) {
   return isSignedIn() && request.auth.uid == uid;
-}
-
-// These two functions are declared outside the `match
-// /databases/{database}/documents {...}` block below, so the
-// `database` path-capture variable that block binds isn't in scope
-// here — referencing $(database) from a top-level function is exactly
-// what the rules compiler warns about ("Invalid variable name:
-// database" / "occurs outside of defining scope"). Hard-coding
-// `(default)` — the only database every Firestore project has unless
-// you've explicitly opted into the multi-database feature, which this
-// project doesn't use — is the standard fix: it's a literal, not a
-// variable, so it needs no enclosing scope. This changes nothing about
-// which documents these functions check; it's the same path, just
-// spelled without an out-of-scope variable reference.
-function callerCaregiverRecord(uid) {
-  return get(/databases/(default)/documents/users/$(uid)/caregivers/$(request.auth.uid));
-}
-
-function isAcceptedCaregiver(uid) {
-  return isSignedIn() &&
-    exists(/databases/(default)/documents/users/$(uid)/caregivers/$(request.auth.uid));
-}
-
-function hasCaregiverPermission(uid, field) {
-  return isAcceptedCaregiver(uid) &&
-    callerCaregiverRecord(uid).data.permissions[field] == true;
 }
 
 // A profile's `role` may be set once (on create, or on a later update
@@ -127,6 +101,31 @@ function invOnlyResponseFieldsChanged() {
 
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // Declared HERE, inside this match block, rather than at the top
+    // of the file — get()/exists() calls that reference the enclosing
+    // `database` path-capture variable only have it in scope when the
+    // function itself is defined within the block that binds it. A
+    // top-level function trying to do this is exactly what previously
+    // produced the rules compiler's "Invalid variable name: database" /
+    // "call occurs outside of defining scope" warnings (harmless in
+    // practice on a single-database project, but worth eliminating
+    // cleanly rather than working around). This is a pure relocation —
+    // the logic, the documents checked, and every authorization
+    // decision built on these functions are unchanged.
+    function callerCaregiverRecord(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)/caregivers/$(request.auth.uid));
+    }
+
+    function isAcceptedCaregiver(uid) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(uid)/caregivers/$(request.auth.uid));
+    }
+
+    function hasCaregiverPermission(uid, field) {
+      return isAcceptedCaregiver(uid) &&
+        callerCaregiverRecord(uid).data.permissions[field] == true;
+    }
 
     match /users/{uid} {
       // Any accepted family member/caregiver may read the patient's

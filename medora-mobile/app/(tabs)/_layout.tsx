@@ -1,5 +1,5 @@
 import { Redirect, Tabs } from 'expo-router';
-import { Platform } from 'react-native';
+import { Platform, Text } from 'react-native';
 import { House, Upload, History, Settings, Sparkles, Heart, Users } from 'lucide-react-native';
 
 import { useAuthStore, useUserRole } from '@/lib/stores/auth-store';
@@ -71,6 +71,22 @@ export default function TabLayout() {
         name="ask-medora"
         options={{
           title: 'Ask Medora',
+          // The two-word label is the widest of the six on a narrow
+          // (e.g. iPhone SE/mini) screen at the shared 10.5px style —
+          // adjustsFontSizeToFit lets iOS shrink JUST this label a
+          // touch if it doesn't fit, rather than truncating to
+          // "Ask Med…", without changing how any other tab renders.
+          tabBarLabel: ({ color }) => (
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.8}
+              allowFontScaling={false}
+              style={{ fontSize: 10.5, fontWeight: '600', color, width: '100%', textAlign: 'center' }}
+            >
+              Ask Medora
+            </Text>
+          ),
           tabBarIcon: ({ color, size, focused }) => (
             <Sparkles color={color} size={size} strokeWidth={focused ? 2.4 : 2} />
           ),

@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider, QueryClient } from '@tanstack/react-query';
 import { Stack, router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { View, ActivityIndicator, Linking } from 'react-native';
@@ -13,7 +13,7 @@ import { useDisplaySizeStore } from '@/lib/stores/display-size-store';
 import { useAccessibilityStore } from '@/lib/stores/accessibility-store';
 import { subscribeToAuthChanges } from '@/lib/firebase/auth';
 import { ModalCloseButton } from '@/components/ui/modal-close-button';
-import { hasCompletedOnboarding, hasSeenWalkthrough, hasCompletedProfileOnboarding } from '@/lib/onboarding-storage';
+import { hasCompletedOnboarding } from '@/lib/onboarding-storage';
 import { getPendingInvitationsForEmail } from '@/lib/firebase/caregiverInvitations';
 import { registerPushToken } from '@/lib/notifications/push-token';
 import {
@@ -35,17 +35,70 @@ const queryClient = new QueryClient({
   },
 });
 
+/**
+ * The one place that decides "where should this person be right now?"
+ * — see the module doc comment below for why this replaced several
+ * independent effects that used to each fire their own router.replace.
+ *
+ * Every input here is either the AUTHORITATIVE Firestore profile (role,
+ * onboardingCompletedAt, termsAcceptedAt, hasSeenWalkthrough) or the
+ * device-level pre-auth intro flag — never a per-uid local flag, which
+ * is exactly what could get silently wiped (app reinstall, Expo Go
+ * reset) while the account itself remained fully set up, causing the
+ * exact "onboarding restarted for an existing, already-set-up account"
+ * bug this rewrite fixes.
+ *
+ * Returns null when nothing needs to change — the caller must not
+ * force-navigate in that case, since router.replace(null) doesn't mean
+ * "go home," it means "stay wherever normal in-app navigation has
+ * already taken this person."
+ */
+type BootstrapRoute = '/welcome' | '/role-selection' | '/onboarding-profile' | '/agreement' | '/walkthrough' | null;
+
+function computeBootstrapRoute(params: {
+  hasUser: boolean;
+  deviceIntroDone: boolean;
+  profile: ReturnType<typeof useAuthStore.getState>['profile'];
+}): BootstrapRoute {
+  const { hasUser, deviceIntroDone, profile } = params;
+
+  if (!hasUser) {
+    // No session at all. A device that's never seen the pre-auth intro
+    // gets it; a returning device (signed out, reinstalled-but-cache-
+    // survived, whatever) falls through to (tabs)/_layout's own
+    // `if (!user) redirect to /(auth)/login` — a plain sign-in screen,
+    // never the intro/role/onboarding chain again (Part 1C).
+    return deviceIntroDone ? null : '/welcome';
+  }
+
+  if (!profile) {
+    // Authenticated but the Firestore profile couldn't be confirmed
+    // (still loading — the caller blocks rendering during that — or a
+    // genuine fetch failure, e.g. offline). Deliberately does NOT force
+    // anyone into onboarding screens they couldn't even submit without
+    // connectivity; falls through to the dashboard, which already
+    // works offline-first off cached store state.
+    return null;
+  }
+
+  if (!profile.role) return '/role-selection';
+  if (!profile.onboardingCompletedAt) return '/onboarding-profile';
+  if (!profile.termsAcceptedAt) return '/agreement';
+  if (!profile.hasSeenWalkthrough) return '/walkthrough';
+  return null; // fully onboarded — stay on/go to the dashboard
+}
+
 export default function RootLayout() {
   const colorScheme = useColorScheme();
-  const { user, isInitializing, isProfileLoading, setUser, setInitializing } = useAuthStore();
-  const [onboardingChecked, setOnboardingChecked] = useState(false);
-  const [needsOnboarding, setNeedsOnboarding] = useState(false);
+  const { user, isInitializing, isProfileLoading, profile, setUser, setInitializing, loadProfile } =
+    useAuthStore();
+  const [deviceIntroChecked, setDeviceIntroChecked] = useState(false);
+  const [deviceIntroDone, setDeviceIntroDone] = useState(false);
   const [displaySizeHydrated, setDisplaySizeHydrated] = useState(false);
   const [accessibilityHydrated, setAccessibilityHydrated] = useState(false);
-  const [walkthroughChecked, setWalkthroughChecked] = useState(false);
-  const [needsWalkthrough, setNeedsWalkthrough] = useState(false);
   const hydrateDisplaySize = useDisplaySizeStore((s) => s.hydrate);
   const hydrateAccessibility = useAccessibilityStore((s) => s.hydrate);
+  const lastCheckedInvitesForUid = useRef<string | null>(null);
 
   useEffect(() => {
     hydrateDisplaySize().finally(() => setDisplaySizeHydrated(true));
@@ -55,18 +108,15 @@ export default function RootLayout() {
     hydrateAccessibility().finally(() => setAccessibilityHydrated(true));
   }, [hydrateAccessibility]);
 
-  const loadProfile = useAuthStore((s) => s.loadProfile);
-
   useEffect(() => {
-    // This is the single source of truth for auth state across the
-    // app — every screen that needs to know "is someone logged in"
-    // reads from useAuthStore rather than querying Firebase directly.
+    // The single source of truth for auth state across the app —
+    // every screen that needs to know "is someone logged in" reads
+    // from useAuthStore rather than querying Firebase directly.
     const unsubscribe = subscribeToAuthChanges((user) => {
       setUser(user);
       setInitializing(false);
-      // Loads the Firestore profile (including `role`) right alongside
-      // the auth user — every role-aware screen reads role from here
-      // rather than re-fetching it itself.
+      // loadProfile never rejects (it catches internally and resolves
+      // profile: null on failure) — see lib/stores/auth-store.ts.
       if (user) loadProfile(user.uid);
     });
     return unsubscribe;
@@ -74,8 +124,8 @@ export default function RootLayout() {
 
   useEffect(() => {
     hasCompletedOnboarding().then((done) => {
-      setNeedsOnboarding(!done);
-      setOnboardingChecked(true);
+      setDeviceIntroDone(done);
+      setDeviceIntroChecked(true);
     });
   }, []);
 
@@ -87,10 +137,6 @@ export default function RootLayout() {
     registerForNotifications().catch(() => {});
     registerAppointmentNotificationCategories().catch(() => {});
 
-    // Tapping a reminder should open the specific medicine it's about,
-    // falling back to the Reminders screen if that medicine can't be
-    // resolved (e.g. an older notification referencing a since-removed
-    // medicine).
     const unsubscribeMedicine = attachNotificationResponseHandler((medicineId) => {
       if (medicineId) {
         router.push({ pathname: '/medicine/[id]', params: { id: medicineId } });
@@ -99,11 +145,6 @@ export default function RootLayout() {
       }
     });
 
-    // Tapping "Join Appointment" (or the notification body, for online
-    // appointments with a link) opens the meeting link directly —
-    // separate handler, only acts when the notification actually
-    // carries a meetingLink, so it never conflicts with the medicine
-    // reminder handler above.
     const unsubscribeAppointment = attachAppointmentResponseHandler((url) => {
       Linking.openURL(url).catch(() => {});
     });
@@ -114,83 +155,51 @@ export default function RootLayout() {
     };
   }, []);
 
-  useEffect(() => {
-    // Runs once both auth and the onboarding flag are known. A
-    // brand-new install always sees the Welcome -> Notifications ->
-    // Terms flow first, before login — this effect is what makes that
-    // flow reachable at all.
-    if (!isInitializing && onboardingChecked && needsOnboarding) {
-      router.replace('/welcome');
-    }
-  }, [isInitializing, onboardingChecked, needsOnboarding]);
+  const bootstrapReady = !isInitializing && deviceIntroChecked && (!user || !isProfileLoading);
 
   useEffect(() => {
-    // The first-run walkthrough is checked only once a user is actually
-    // signed in (it's shown right after a person's first successful
-    // login, not before). Re-checks whenever `user` changes so signing
-    // in triggers this immediately rather than waiting for a remount.
-    if (!user) {
-      setWalkthroughChecked(false);
-      return;
-    }
-    Promise.all([hasSeenWalkthrough(user.uid), hasCompletedProfileOnboarding(user.uid)]).then(
-      ([seenWalkthrough, completedProfile]) => {
-        // A person who hasn't done the profile step yet needs THAT
-        // first — app/onboarding-profile.tsx itself navigates on to
-        // /walkthrough when it finishes, so this only ever needs to
-        // decide between "send them to onboarding-profile" and "send
-        // them to walkthrough" (or neither, if both are already done).
-        setNeedsWalkthrough(!completedProfile || !seenWalkthrough);
-        setWalkthroughChecked(true);
-      }
-    );
-  }, [user]);
+    // THE single deterministic bootstrap redirect — computed fresh from
+    // auth + profile + device-intro state, and only ever fires again
+    // when one of those genuinely changes (sign in/out, profile
+    // finishing a step, etc.), never on ordinary in-app navigation.
+    if (!bootstrapReady) return;
 
-  useEffect(() => {
-    if (!user || !walkthroughChecked || !needsWalkthrough) return;
-
-    hasCompletedProfileOnboarding(user.uid).then((completedProfile) => {
-      router.replace(completedProfile ? '/walkthrough' : '/onboarding-profile');
+    const target = computeBootstrapRoute({
+      hasUser: Boolean(user),
+      deviceIntroDone,
+      profile,
     });
-  }, [user, walkthroughChecked, needsWalkthrough]);
+    if (target) router.replace(target);
+  }, [bootstrapReady, user, profile, deviceIntroDone]);
 
   useEffect(() => {
     // A real, one-time-per-login check for pending caregiver
-    // invitations addressed to this person's email — "automatically
-    // show the invitation" happens here (an actual Firestore query
-    // run right after login/signup resolves), not via any simulated
-    // notification. Only navigates if there's genuinely at least one
-    // pending invitation; otherwise this is a silent no-op.
-    if (!user?.email || !walkthroughChecked || needsWalkthrough) return;
+    // invitations addressed to this person's email — only once
+    // bootstrap has resolved this account as fully onboarded (no point
+    // interrupting onboarding itself with this), and only once per uid.
+    if (!bootstrapReady || !user?.email || !profile) return;
+    const fullyOnboarded =
+      profile.role && profile.onboardingCompletedAt && profile.termsAcceptedAt && profile.hasSeenWalkthrough;
+    if (!fullyOnboarded) return;
+    if (lastCheckedInvitesForUid.current === user.uid) return;
+    lastCheckedInvitesForUid.current = user.uid;
 
     getPendingInvitationsForEmail(user.email)
       .then((invitations) => {
         if (invitations.length > 0) router.push('/invitations');
       })
       .catch(() => {});
-    // Intentionally keyed on uid alone so this fires once per login,
-    // not on every re-render while the walkthrough gate is resolving.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.uid, walkthroughChecked, needsWalkthrough]);
+  }, [bootstrapReady, user, profile]);
 
   useEffect(() => {
     // Registers this device's push token on the user's profile so
-    // Cloud Functions can deliver caregiver alerts to it (see
-    // lib/notifications/push-token.ts for exactly what this does and
-    // doesn't guarantee without EAS project linkage). Silently no-ops
-    // if permission isn't granted or the project isn't linked yet —
+    // caregiver alerts can be delivered to it. Silently no-ops if
+    // permission isn't granted or the EAS project isn't linked yet —
     // never blocks anything else in the app.
     if (user?.uid) registerPushToken(user.uid).catch(() => {});
   }, [user?.uid]);
 
-  if (
-    isInitializing ||
-    !onboardingChecked ||
-    !displaySizeHydrated ||
-    !accessibilityHydrated ||
-    (user && !walkthroughChecked) ||
-    (user && isProfileLoading)
-  ) {
+  if (isInitializing || !deviceIntroChecked || !displaySizeHydrated || !accessibilityHydrated || (user && isProfileLoading)) {
     return (
       <View className="flex-1 items-center justify-center bg-canvas">
         <ActivityIndicator size="large" color="#171717" />
@@ -227,6 +236,7 @@ export default function RootLayout() {
           <Stack.Screen name="(tabs)" options={{ headerShown: false, title: 'Home' }} />
           <Stack.Screen name="welcome" options={{ headerShown: false }} />
           <Stack.Screen name="notification-permission" options={{ headerShown: false }} />
+          <Stack.Screen name="role-selection" options={{ headerShown: false }} />
           <Stack.Screen name="agreement" options={{ headerShown: false }} />
           <Stack.Screen name="terms" options={{ title: 'Terms & Conditions' }} />
           <Stack.Screen name="privacy" options={{ title: 'Privacy Policy' }} />

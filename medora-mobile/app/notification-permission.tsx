@@ -16,11 +16,11 @@ import { Button } from '@/components/ui';
 export default function NotificationPermissionScreen() {
   async function handleEnable() {
     await registerForNotifications().catch(() => {});
-    router.push('/agreement');
+    router.push('/role-selection');
   }
 
   function handleSkip() {
-    router.push('/agreement');
+    router.push('/role-selection');
   }
 
   return (

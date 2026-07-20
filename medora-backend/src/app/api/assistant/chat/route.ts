@@ -170,8 +170,15 @@ ${question}
       reply,
     });
   } catch (err) {
-    console.error("ASK MEDORA ERROR");
-    console.error(err);
+    // Logged in full server-side (visible in Netlify/Vercel function
+    // logs or your local `next dev` terminal) — the client only ever
+    // gets the generic message below, never these details, but a
+    // developer diagnosing "Ask Medora is broken" should never have to
+    // guess whether this was a missing API key, a network failure
+    // reaching the LLM provider, or something else entirely.
+    const message = err instanceof Error ? err.message : String(err);
+    console.error("[medora] /api/assistant/chat failed:", message);
+    if (err instanceof Error && err.stack) console.error(err.stack);
 
     return NextResponse.json(
       {
