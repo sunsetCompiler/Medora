@@ -5,6 +5,24 @@ import { corsHeaders, corsPreflight } from "@/lib/cors";
 import { sendWelcomeEmail } from "@/lib/email/welcomeEmail";
 
 export const runtime = "nodejs";
+// This route makes a real network call to Resend after its claim
+// transaction commits — give it more headroom than the platform
+// default so a slow-but-eventually-successful send doesn't get killed
+// mid-flight (see STALE_CLAIM_MS below for what happens if it still does).
+export const maxDuration = 30;
+
+// If the serverless function is killed between claiming the send
+// (writing welcomeEmailStatus: "sending") and recording the final
+// result — a host-imposed execution-time kill, a cold-start crash,
+// anything — the account would otherwise be stuck at "sending"
+// forever: the very next line down treats ANY truthy
+// welcomeEmailStatus as "already attempted, skip", permanently. A
+// claim older than this is treated as abandoned rather than in
+// flight, so a genuinely stuck account can self-heal on the next
+// call instead of requiring a manual Firestore edit. Long enough that
+// two real, near-simultaneous calls (the actual race this claim
+// mechanism exists to prevent) are never both treated as stale.
+const STALE_CLAIM_MS = 60_000;
 
 export async function OPTIONS(request: NextRequest) {
   return corsPreflight(request);
@@ -49,10 +67,14 @@ export async function POST(request: NextRequest) {
     const claim = await db.runTransaction(async (tx) => {
       const snap = await tx.get(userRef);
       const data = snap.data();
-      if (data?.welcomeEmailStatus) {
-        return { alreadyAttempted: true as const, emailStatus: data.welcomeEmailStatus as string };
+      const status = data?.welcomeEmailStatus as string | undefined;
+      const claimedAt = data?.welcomeEmailClaimedAt as string | undefined;
+      const claimIsStale = status === "sending" && (!claimedAt || Date.now() - new Date(claimedAt).getTime() > STALE_CLAIM_MS);
+
+      if (status && !claimIsStale) {
+        return { alreadyAttempted: true as const, emailStatus: status };
       }
-      tx.set(userRef, { welcomeEmailStatus: "sending" }, { merge: true });
+      tx.set(userRef, { welcomeEmailStatus: "sending", welcomeEmailClaimedAt: new Date().toISOString() }, { merge: true });
       return { alreadyAttempted: false as const, displayName: (data?.displayName as string | undefined) ?? null };
     });
 

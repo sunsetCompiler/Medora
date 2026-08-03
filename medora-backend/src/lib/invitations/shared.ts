@@ -30,7 +30,8 @@ export interface InvitationDoc {
   permissions?: Record<string, boolean>;
   status?: "pending" | "accepted" | "declined" | "revoked";
   expiresAt?: Timestamp | null;
-  emailStatus?: "sent" | "sent_test_sender" | "failed";
+  emailStatus?: "sending" | "sent" | "sent_test_sender" | "failed";
+  emailAttemptedAt?: string;
 }
 
 export function invPatientUid(inv: InvitationDoc): string | undefined {

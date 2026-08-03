@@ -9,9 +9,25 @@ const TERMS_KEY = 'medora-agreed-to-terms';
 const WALKTHROUGH_KEY_PREFIX = 'medora-has-seen-walkthrough-';
 const PROFILE_ONBOARDING_KEY_PREFIX = 'medora-has-completed-profile-onboarding-';
 
-/** True once the person has completed Welcome -> Notifications -> Terms agreement. */
+/**
+ * True once the person has completed Welcome -> Notifications -> Terms
+ * agreement. Never rejects: this gates the app's root loading screen
+ * (app/_layout.tsx's `deviceIntroChecked`) via an unguarded `.then()`
+ * with no `.catch()` — if AsyncStorage.getItem ever threw (storage
+ * corruption, a full disk, certain OEM Android quirks are documented
+ * real-world causes), that `.then()` callback would simply never run,
+ * leaving `deviceIntroChecked` false and the entire app stuck on its
+ * loading spinner forever, with no recovery short of reinstalling.
+ * Defaulting to `false` on any read failure is the safe direction: it
+ * shows the welcome/intro screen again, exactly what a fresh install
+ * would also show, rather than silently skipping it.
+ */
 export async function hasCompletedOnboarding(): Promise<boolean> {
-  return (await AsyncStorage.getItem(ONBOARDING_KEY)) === 'true';
+  try {
+    return (await AsyncStorage.getItem(ONBOARDING_KEY)) === 'true';
+  } catch {
+    return false;
+  }
 }
 
 export async function markOnboardingComplete(): Promise<void> {

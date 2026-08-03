@@ -42,11 +42,14 @@ const MISSED_GRACE_MINUTES = 20;
 // small fraction of the time a fully sequential scan would take.
 const USER_CONCURRENCY = 25;
 
+/** gRPC status code Firestore's Admin SDK sets on a `.create()` conflict — see google-gax's Status enum. Anything else (a permissions problem, a transient outage) must not be silently indistinguishable from "already sent," or a systemic failure would report as a perfectly healthy `alertsSent: 0` run. */
+const FIRESTORE_ALREADY_EXISTS = 6;
+
 async function processUser(
   db: FirebaseFirestore.Firestore,
   userDoc: FirebaseFirestore.QueryDocumentSnapshot,
   now: Date
-): Promise<{ alertsSent: number }> {
+): Promise<{ alertsSent: number; claimErrors: number }> {
   const uid = userDoc.id;
 
   const [scheduleSnap, medicinesSnap, caregiversSnap] = await Promise.all([
@@ -60,12 +63,12 @@ async function processUser(
     slots: { time: string; label: string }[];
     flexible: boolean;
   }[];
-  if (!entries.length) return { alertsSent: 0 };
+  if (!entries.length) return { alertsSent: 0, claimErrors: 0 };
 
   const caregivers = caregiversSnap.docs
     .map((d) => d.data() as { caregiverUid?: string; permissions?: { receiveMissedDoseAlerts?: boolean } })
     .filter((c) => c.permissions?.receiveMissedDoseAlerts && c.caregiverUid);
-  if (!caregivers.length) return { alertsSent: 0 };
+  if (!caregivers.length) return { alertsSent: 0, claimErrors: 0 };
 
   const timezone = scheduleSnap.data()?.timezone as string | undefined;
   const nowMinutes = nowMinutesIn(now, timezone);
@@ -93,6 +96,7 @@ async function processUser(
   }
 
   let alertsSent = 0;
+  let claimErrors = 0;
 
   for (const entry of entries) {
     if (entry.flexible) continue;
@@ -111,11 +115,23 @@ async function processUser(
       // manual workflow_dispatch firing while the scheduled one is
       // still in flight) — those could otherwise both observe "no
       // marker yet" and both go on to alert every caregiver twice.
+      //
+      // Only a genuine ALREADY_EXISTS conflict is the expected,
+      // silent case. Any other error (permissions, a transient
+      // outage) must be logged and counted, not swallowed identically
+      // — otherwise a systemic failure (e.g. every create() failing
+      // for an unrelated reason) would report as a perfectly healthy
+      // `alertsSent: 0` run with nothing to indicate real alerts
+      // never went out.
       const alertMarkerRef = db.doc(`users/${uid}/missedDoseAlerts/${todayKey}-${entry.medicationId}-${slot.time}`);
       try {
         await alertMarkerRef.create({ sentAt: new Date().toISOString() });
-      } catch {
-        continue; // Already claimed by this or a concurrent run.
+      } catch (err) {
+        if ((err as { code?: number })?.code !== FIRESTORE_ALREADY_EXISTS) {
+          claimErrors++;
+          console.error("[medora] missed-dose-check: failed to claim alert marker", err);
+        }
+        continue;
       }
 
       for (const caregiver of caregivers) {
@@ -131,7 +147,7 @@ async function processUser(
     }
   }
 
-  return { alertsSent };
+  return { alertsSent, claimErrors };
 }
 
 /**
@@ -189,6 +205,7 @@ export async function GET(request: NextRequest) {
 
   let alertsSent = 0;
   let usersFailed = 0;
+  let claimErrors = 0;
   const usersSnap = await db.collection("users").get();
   const docs = usersSnap.docs;
 
@@ -198,6 +215,7 @@ export async function GET(request: NextRequest) {
     for (const result of results) {
       if (result.status === "fulfilled") {
         alertsSent += result.value.alertsSent;
+        claimErrors += result.value.claimErrors;
       } else {
         // One user's malformed data or a transient read failure must
         // never abort the scan for the other 9,999 — log and move on.
@@ -207,5 +225,5 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  return NextResponse.json({ ok: true, alertsSent, usersFailed, checkedAt: now.toISOString() });
+  return NextResponse.json({ ok: true, alertsSent, usersFailed, claimErrors, checkedAt: now.toISOString() });
 }

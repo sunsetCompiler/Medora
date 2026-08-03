@@ -19,6 +19,22 @@ import {
 // every other Node-dependent route, and to guard against a future
 // Next.js default-runtime change.
 export const runtime = "nodejs";
+// This route makes a real network call to Resend after its claim
+// transaction commits — give it more headroom than the platform
+// default so a slow-but-eventually-successful send doesn't get killed
+// mid-flight (see STALE_CLAIM_MS below for what happens if it still does).
+export const maxDuration = 30;
+
+// If the function is killed between claiming the send
+// (emailStatus: "sending") and recording the final result, the
+// invitation would otherwise be stuck at "sending" forever — the very
+// next request would see a truthy emailStatus and skip permanently. A
+// claim older than this is treated as abandoned rather than in
+// flight, so a genuinely stuck invitation can self-heal on the next
+// "resend" tap instead of requiring a manual Firestore edit. Long
+// enough that two real, near-simultaneous calls (the actual race this
+// claim exists to prevent) are never both treated as stale.
+const STALE_CLAIM_MS = 60_000;
 
 /**
  * POST /api/invitations/send-email
@@ -90,7 +106,10 @@ export async function POST(request: NextRequest) {
         // The recipient already has an account — nothing to email, they're notified in-app/via push instead.
         throw new SkipSignal("recipient-has-account");
       }
-      if (invitation.emailStatus) {
+      const claimIsStale =
+        invitation.emailStatus === "sending" &&
+        (!invitation.emailAttemptedAt || Date.now() - new Date(invitation.emailAttemptedAt).getTime() > STALE_CLAIM_MS);
+      if (invitation.emailStatus && !claimIsStale) {
         // Already attempted or currently being attempted by a concurrent call — idempotent no-op.
         throw new SkipSignal("already-attempted", invitation.emailStatus);
       }
@@ -98,7 +117,7 @@ export async function POST(request: NextRequest) {
       const toEmail = invLinkedEmail(invitation);
       if (!toEmail) throw new RouteError(400, "This invitation has no recipient email.");
 
-      tx.set(ref, { emailStatus: "sending" }, { merge: true });
+      tx.set(ref, { emailStatus: "sending", emailAttemptedAt: new Date().toISOString() }, { merge: true });
 
       return {
         toEmail,
