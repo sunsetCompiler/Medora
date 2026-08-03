@@ -13,6 +13,8 @@ export function ModalCloseButton() {
     <Pressable
       onPress={() => router.back()}
       hitSlop={12}
+      accessibilityLabel="Close"
+      accessibilityRole="button"
       className="h-8 w-8 items-center justify-center rounded-full bg-neutral-100 active:bg-neutral-200"
     >
       <X size={16} color="#171717" />

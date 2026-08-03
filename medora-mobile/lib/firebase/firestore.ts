@@ -8,6 +8,7 @@ import {
   query,
   orderBy,
   where,
+  limit,
   getDocs,
   deleteDoc,
   writeBatch,
@@ -332,11 +333,21 @@ export async function savePrescription(
   }
 }
 
+// This query previously had no limit — every prescription a user has
+// ever scanned was fetched on every History-tab focus, growing
+// unbounded over a multi-year account's lifetime. This bound doesn't
+// add pagination/"load more" (a real UI feature, out of scope for this
+// pass) — it's a safety cap so the query itself can never grow
+// unbounded; 200 is comfortably beyond what any real user has actually
+// accumulated today.
+const PRESCRIPTION_HISTORY_LIMIT = 200;
+
 export async function getPrescriptionHistory(uid: string): Promise<PrescriptionRecord[]> {
   try {
     const q = query(
       collection(firestore, "users", uid, "prescriptions"),
-      orderBy("uploadedAt", "desc")
+      orderBy("uploadedAt", "desc"),
+      limit(PRESCRIPTION_HISTORY_LIMIT)
     );
     const snap = await getDocs(q);
     return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as PrescriptionRecord);
@@ -414,6 +425,29 @@ export async function addActiveMedicine(uid: string, medicine: Medicine): Promis
   doc(firestore, "users", uid, "medicines", medicine.id),
   removeUndefined(medicine)
 );
+  } catch (err) {
+    throw toFriendlyError(err);
+  }
+}
+
+/**
+ * Writes every medicine from one scanned prescription atomically —
+ * all of them land, or (on any failure, including the app being
+ * killed mid-write) none of them do. Added specifically because the
+ * upload flow (app/upload/review.tsx) used to call addActiveMedicine
+ * in a sequential loop: if the app was closed or lost connectivity
+ * partway through, whichever medicines hadn't been written yet were
+ * silently lost with no indication to the person that their
+ * prescription was only partially saved.
+ */
+export async function addActiveMedicines(uid: string, medicines: Medicine[]): Promise<void> {
+  if (!medicines.length) return;
+  try {
+    const batch = writeBatch(firestore);
+    for (const medicine of medicines) {
+      batch.set(doc(firestore, "users", uid, "medicines", medicine.id), removeUndefined(medicine));
+    }
+    await batch.commit();
   } catch (err) {
     throw toFriendlyError(err);
   }
@@ -741,7 +775,16 @@ export async function updateEmergencyProfile(uid: string, changes: Partial<Emerg
  */
 export async function saveSchedule(uid: string, schedule: MedicationSchedule[]): Promise<void> {
   try {
-    await setDoc(doc(firestore, "users", uid, "schedule", "current"), { entries: schedule });
+    // The IANA zone name (e.g. "America/New_York") this device is
+    // currently in — the ONLY per-user timezone signal medora-backend's
+    // missed-dose cron job has access to (see
+    // src/app/api/cron/missed-dose-check/route.ts), since `slot.time`
+    // strings are bare "HH:MM" wall-clock values with no zone attached.
+    // Refreshed on every schedule save, so a traveling user's alerts
+    // follow their most recent device timezone, not wherever they were
+    // when they first set up a medicine.
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    await setDoc(doc(firestore, "users", uid, "schedule", "current"), { entries: schedule, timezone });
   } catch (err) {
     throw toFriendlyError(err);
   }

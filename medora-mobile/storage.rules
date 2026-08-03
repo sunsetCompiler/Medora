@@ -1,0 +1,79 @@
+rules_version = '2';
+
+// ============================================================
+// Medora Firebase Storage security rules
+//
+// REQUIRED MANUAL SETUP: deploy this file with
+//   firebase deploy --only storage
+// before it takes effect. No storage.rules file existed in this repo
+// before this audit — meaning whatever rules are actually live on the
+// Storage bucket today were configured entirely outside version
+// control (Firebase Console) and are unknown/unverifiable from the
+// codebase. This file is the audited, correct baseline; it does
+// nothing until deployed.
+//
+// Storage path convention, from lib/firebase/storage.ts (the only two
+// upload call sites in the app) and medora-backend's account-deletion
+// route (src/app/api/account/delete/route.ts, which cleans up via
+// `deleteFiles({ prefix: "users/{uid}/" })`):
+//   users/{uid}/prescriptions/{filename}
+//   users/{uid}/appointments/{appointmentId}/{filename}
+//
+// Every file under a user's own users/{uid}/ prefix is owner-only —
+// unlike Firestore, accepted family/caregivers are never granted raw
+// file access here; the app shares extracted, structured medicine
+// data (via Firestore's own caregiver-permission rules), never the
+// original prescription photo itself. Nothing outside users/{uid}/ is
+// used by this app today, so everything else is denied by default —
+// Storage rules, like Firestore's, deny access to any path with no
+// matching `match` block.
+// ============================================================
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    // request.resource is null on a delete (nothing is being written),
+    // so the size/content-type checks only apply to create/update — a
+    // straight `write` rule checking request.resource fields would
+    // otherwise error (and therefore deny) every delete.
+    function withinSizeLimit() {
+      // Matches medora-backend's own OCR upload size cap
+      // (src/app/api/ocr/extract/route.ts) — stops a single upload
+      // from being an unbounded storage-cost/abuse vector.
+      return request.resource.size < 20 * 1024 * 1024;
+    }
+
+    // Prescription photos: image only. lib/firebase/storage.ts's
+    // uploadPrescriptionImage always writes a .jpg here — nothing in
+    // this app's UI ever offers to attach a non-image file as a
+    // prescription scan.
+    match /users/{uid}/prescriptions/{allPaths=**} {
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid) && withinSizeLimit()
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    // Appointment attachments: image OR PDF, per
+    // lib/firebase/storage.ts's uploadAppointmentAttachment doc
+    // comment ("reports, blood tests, prior prescriptions").
+    match /users/{uid}/appointments/{appointmentId}/{allPaths=**} {
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid) && withinSizeLimit()
+        && (request.resource.contentType.matches('image/.*')
+            || request.resource.contentType == 'application/pdf');
+    }
+
+    // Nothing else under a user's own prefix is used by this app today
+    // (no explicit contentType requirement here since no known upload
+    // path writes here — a size cap is still worth enforcing as a
+    // baseline against unbounded storage-cost abuse if a future path
+    // is ever added without updating these rules first).
+    match /users/{uid}/{allPaths=**} {
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid) && withinSizeLimit();
+    }
+  }
+}

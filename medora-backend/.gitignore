@@ -1,4 +1,26 @@
 node_modules
 .next
+.expo
+.env
 .env.local
+.env*.local
 *.traineddata
+*.tsbuildinfo
+
+# Secrets / credentials — never committed under any name
+*.pem
+*.key
+*.p12
+*.p8
+*.jks
+*.keystore
+service-account*.json
+firebase-adminsdk*.json
+*-firebase-adminsdk-*.json
+
+# OS / editor
+.DS_Store
+*.log
+npm-debug.*
+yarn-debug.*
+yarn-error.*

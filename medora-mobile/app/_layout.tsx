@@ -3,7 +3,7 @@ import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native
 import { QueryClientProvider, QueryClient } from '@tanstack/react-query';
 import { Stack, router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { View, ActivityIndicator, Linking } from 'react-native';
+import { View, ActivityIndicator, Linking, AppState, type AppStateStatus } from 'react-native';
 import 'react-native-reanimated';
 import '../global.css';
 
@@ -11,6 +11,10 @@ import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useAuthStore } from '@/lib/stores/auth-store';
 import { useDisplaySizeStore } from '@/lib/stores/display-size-store';
 import { useAccessibilityStore } from '@/lib/stores/accessibility-store';
+import { useMedicationStore } from '@/lib/stores/medication-store';
+import { useAppointmentStore } from '@/lib/stores/appointment-store';
+import { resolveUserRole } from '@/lib/types/roles';
+import { ErrorBoundary } from '@/components/error-boundary';
 import { subscribeToAuthChanges } from '@/lib/firebase/auth';
 import { ModalCloseButton } from '@/components/ui/modal-close-button';
 import { hasCompletedOnboarding } from '@/lib/onboarding-storage';
@@ -201,6 +205,35 @@ export default function RootLayout() {
   }, [user?.uid]);
 
   useEffect(() => {
+    // Reminders (medicine + appointment) previously only resynced from
+    // Firestore on Home-tab mount or an explicit medicine/appointment
+    // edit — simply backgrounding and foregrounding the app (staying on
+    // the same screen the whole time) never re-ran scheduling. Since
+    // reminders are one-shot local notifications for the NEXT occurrence
+    // only (see lib/notifications/schedule-reminders.ts), a stale resync
+    // means the day after the last-scheduled occurrence gets no reminder
+    // at all until the user happens to navigate back to Home. Resyncing
+    // on every foreground transition closes that gap without requiring
+    // any server infrastructure.
+    if (!user?.uid) return;
+    const uid = user.uid;
+
+    const handleAppStateChange = (next: AppStateStatus) => {
+      if (next !== 'active') return;
+      // Professional caregivers have no personal medicine/appointment
+      // list of their own (see app/(tabs)/index.tsx) — resyncing would
+      // fetch nothing meaningful and is skipped for the same reason.
+      const role = resolveUserRole(useAuthStore.getState().profile?.role);
+      if (role === 'caregiver') return;
+      useMedicationStore.getState().loadMedicines(uid).catch(() => {});
+      useAppointmentStore.getState().load(uid).catch(() => {});
+    };
+
+    const subscription = AppState.addEventListener('change', handleAppStateChange);
+    return () => subscription.remove();
+  }, [user?.uid]);
+
+  useEffect(() => {
     // Self-heals the email -> uid lookup ("usersByEmail") that
     // "Connect to a Patient" / "Invite Someone" depend on to find an
     // existing account by email — accounts created before this lookup
@@ -222,6 +255,7 @@ export default function RootLayout() {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+        <ErrorBoundary>
         <Stack
           screenOptions={{
             headerShown: true,
@@ -293,6 +327,7 @@ export default function RootLayout() {
           <Stack.Screen name="emergency-profile" options={{ title: 'Emergency Profile' }} />
           <Stack.Screen name="profile" options={{ title: 'Profile' }} />
         </Stack>
+        </ErrorBoundary>
         <StatusBar style="auto" />
       </ThemeProvider>
     </QueryClientProvider>

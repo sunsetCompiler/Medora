@@ -97,7 +97,7 @@ export default function MedicineEditorScreen() {
       <Stack.Screen
         options={{
           headerRight: () => (
-            <Pressable onPress={handleDone} hitSlop={10}>
+            <Pressable onPress={handleDone} hitSlop={10} accessibilityLabel="Done" accessibilityRole="button">
               <Text className="text-[17px] font-semibold text-ink">Done</Text>
             </Pressable>
           ),

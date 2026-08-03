@@ -17,11 +17,12 @@ import { Card, Badge, confidenceTone, Button, ErrorBanner, EmptyState, PageHeadi
 export default function ReviewScreen() {
   const { items, ocrText, meta, imageUri, removeItem, reset } = useUploadDraftStore();
   const user = useAuthStore((s) => s.user);
-  const addMedicine = useMedicationStore((s) => s.addMedicine);
+  const addMedicines = useMedicationStore((s) => s.addMedicines);
 
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState('');
   const [showSuccess, setShowSuccess] = useState(false);
+  const [imageUploadFailed, setImageUploadFailed] = useState(false);
 
   async function handleConfirm() {
     if (!user) return;
@@ -60,14 +61,23 @@ export default function ReviewScreen() {
         }))
       );
 
+      // Image upload failing shouldn't block saving the prescription data
+      // itself (the medicines/schedule are the part that actually drives
+      // reminders), but the user must be told — previously this failure
+      // was swallowed entirely and "Medicines saved" was shown regardless,
+      // so a network drop or backgrounded upload silently lost the photo
+      // with no indication anything had gone wrong. See imageUploadFailed
+      // below, surfaced via the SuccessOverlay's message.
       let imageUrl: string | undefined;
+      let didImageUploadFail = false;
       if (imageUri) {
         try {
           imageUrl = await uploadPrescriptionImage(user.uid, imageUri);
         } catch {
-          // Image upload failing shouldn't block saving the prescription data itself.
+          didImageUploadFail = true;
         }
       }
+      setImageUploadFailed(didImageUploadFail);
 
       const prescriptionId = await savePrescription(user.uid, {
         imageUrl,
@@ -79,9 +89,10 @@ export default function ReviewScreen() {
         safetySummary: scheduleResult.safetySummary,
       });
 
-      for (const medicine of medicines) {
-        await addMedicine(user.uid, { ...medicine, prescriptionId });
-      }
+      await addMedicines(
+        user.uid,
+        medicines.map((medicine) => ({ ...medicine, prescriptionId }))
+      );
 
       setShowSuccess(true);
     } catch (err) {
@@ -204,7 +215,12 @@ export default function ReviewScreen() {
       {showSuccess ? (
         <SuccessOverlay
           title="Medicines saved"
-          message="Your schedule and reminders are ready."
+          message={
+            imageUploadFailed
+              ? 'Your schedule and reminders are ready. The prescription photo itself did not upload — your medicine details were saved without it.'
+              : 'Your schedule and reminders are ready.'
+          }
+          holdMs={imageUploadFailed ? 2400 : undefined}
           onDone={handleSuccessDone}
         />
       ) : null}

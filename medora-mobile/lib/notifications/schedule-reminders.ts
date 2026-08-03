@@ -211,7 +211,7 @@ export async function scheduleReminders(
   medicines: Medicine[],
   schedule: MedicationSchedule[]
 ): Promise<void> {
-  await Notifications.cancelAllScheduledNotificationsAsync();
+  await cancelAllMedicineReminders();
 
   if (!(await hasNotificationPermission())) return;
 
@@ -275,6 +275,36 @@ export async function scheduleReminders(
 
 export async function cancelAllReminders(): Promise<void> {
   await Notifications.cancelAllScheduledNotificationsAsync();
+}
+
+/**
+ * Cancels only medicine-owned reminders (identified by `data.medicineId`/
+ * `data.medicineIds`, the same shape cancelRemindersForMedicine already
+ * matches on) — never appointment reminders (`data.appointmentId`, see
+ * lib/notifications/appointment-reminders.ts) or any other notification
+ * type that might be added later.
+ *
+ * This replaced an unconditional `cancelAllScheduledNotificationsAsync()`
+ * call here, which was a real production bug: every time scheduleReminders
+ * ran (essentially every app launch with at least one medicine, and every
+ * medicine add/edit/remove — see lib/stores/medication-store.ts), it wiped
+ * out every previously-scheduled appointment reminder too, and nothing
+ * ever restored them until the user happened to re-open and re-save that
+ * specific appointment. Appointment reminders could silently stop firing
+ * with no error surfaced anywhere. See also appointment-store.ts's load(),
+ * which now proactively reschedules appointment reminders on every load —
+ * together these two fixes both stop the bug going forward and self-heal
+ * any install that already lost its appointment reminders to it.
+ */
+async function cancelAllMedicineReminders(): Promise<void> {
+  const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+  const medicineOwned = scheduled.filter((n) => {
+    const data = n.content.data as { medicineId?: string; medicineIds?: string[] } | undefined;
+    return data?.medicineId !== undefined || data?.medicineIds !== undefined;
+  });
+  await Promise.all(
+    medicineOwned.map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier).catch(() => {}))
+  );
 }
 
 /**

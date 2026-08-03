@@ -5,6 +5,8 @@ import { evaluateOcrQuality } from "@/lib/ocr/evaluateOcrQuality";
 import { encodeVisionEnvelope } from "@/lib/ocr/visionEnvelope";
 import { heuristicExtract } from "@/lib/ai/heuristicExtraction";
 import { extractWithVision, type VisionMediaType } from "@/lib/ai/visionExtraction";
+import { verifyRequest, UnauthorizedError } from "@/lib/auth/verifyRequest";
+import { checkRateLimit } from "@/lib/rateLimit";
 
 // Tesseract.js needs Node APIs (worker_threads, fs) — must not run on the edge runtime.
 export const runtime = "nodejs";
@@ -83,7 +85,35 @@ function logTiming(stages: Record<string, number>) {
  * never changes; extractMedicinesWithAI() transparently unwraps it on
  * the other end. The frontend never knows which path was used.
  */
+// Real cost per call (Tesseract CPU time, and sometimes an AI Vision
+// fallback) — this must be a signed-in Medora account, not open to
+// anyone. A generous but bounded size cap also stops a single request
+// from tying up a worker on a pathologically huge upload.
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024; // 20MB decoded — comfortably above any real phone-camera prescription photo
+
+// This route runs Tesseract OCR and, on poor-quality output, an AI Vision
+// fallback call — real, billed cost per request. No legitimate user
+// scans more than a handful of prescriptions in a five-minute span.
+const RATE_LIMIT_MAX = 10;
+const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
+
 export async function POST(request: NextRequest) {
+  let uid: string;
+  try {
+    ({ uid } = await verifyRequest(request));
+  } catch (err) {
+    if (err instanceof UnauthorizedError) return NextResponse.json({ error: err.message }, { status: 401 });
+    throw err;
+  }
+
+  const rateLimit = await checkRateLimit(uid, "ocr-extract", RATE_LIMIT_MAX, RATE_LIMIT_WINDOW_MS);
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      { error: "Too many scans in a short time. Please wait a moment and try again." },
+      { status: 429, headers: { "Retry-After": String(rateLimit.retryAfterSeconds) } }
+    );
+  }
+
   let body: unknown;
 
   try {
@@ -113,6 +143,9 @@ export async function POST(request: NextRequest) {
     buffer = decoded.buffer;
     mediaType = decoded.mediaType;
     if (!buffer.length) throw new Error("empty");
+    if (buffer.length > MAX_IMAGE_BYTES) {
+      return NextResponse.json({ error: "This image is too large. Try a smaller photo." }, { status: 413 });
+    }
   } catch {
     return NextResponse.json(
       { error: "imageBase64 could not be decoded." },
@@ -133,48 +166,34 @@ export async function POST(request: NextRequest) {
 
     const quality = evaluateOcrQuality(text, heuristicExtract(text).length);
 
-    // TEMPORARY debug logging for the handwritten-prescription fallback
-    // investigation — remove once the pipeline is confirmed reliable.
-    console.info("[ocr-debug] raw OCR text:", text);
-    console.info("[ocr-debug] quality result:", quality);
-
     if (quality.isGoodQuality) {
-      console.info("OCR Mode: Printed");
       logTiming({ decodeMs, preprocessMs, recognizeMs });
       return NextResponse.json({ text });
     }
 
     // Tesseract's output looks unreliable — fall back to Vision on the
     // ORIGINAL (un-preprocessed) photo, per the module doc above.
-    console.info("OCR Mode: Handwritten Vision", { badSignalCount: quality.badSignalCount });
-
     const visionStart = performance.now();
     const visionResult = await extractWithVision(buffer.toString("base64"), mediaType);
     const visionMs = performance.now() - visionStart;
     logTiming({ decodeMs, preprocessMs, recognizeMs, visionMs });
-
-    console.info("[ocr-debug] vision fallback result:", visionResult);
 
     if (visionResult) {
       return NextResponse.json({ text: encodeVisionEnvelope(visionResult) });
     }
 
     // Vision also failed (no API key configured, the call errored, or
-    // its response was unparseable — see [vision-debug] logs in
-    // lib/ai/visionExtraction.ts for exactly which). Rather than
-    // silently hand back Tesseract's already-known-unreliable text,
-    // fall through to the same error response used when both systems
-    // fail — never expose the underlying AI error to the frontend.
-    console.info("[ocr-debug] both OCR and Vision failed — returning error response");
+    // its response was unparseable). Rather than silently hand back
+    // Tesseract's already-known-unreliable text, fall through to the
+    // same error response used when both systems fail — never expose
+    // the underlying AI error, or any prescription content, to logs or
+    // the frontend.
     return NextResponse.json(
       { error: "OCR failed to process this image. Try a clearer photo." },
       { status: 422 }
     );
   } catch (err) {
-    console.info(
-      "[ocr-debug] unhandled exception in OCR pipeline:",
-      err instanceof Error ? err.message : err
-    );
+    console.error("[medora] /api/ocr/extract failed:", err instanceof Error ? err.message : err);
     return NextResponse.json(
       { error: "OCR failed to process this image. Try a clearer photo." },
       { status: 422 }

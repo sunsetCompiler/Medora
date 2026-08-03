@@ -1,0 +1,90 @@
+{
+  "project_info": {
+    "project_number": "207553276830",
+    "project_id": "medora-e17a7",
+    "storage_bucket": "medora-e17a7.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:207553276830:android:fb87a1e65eef823d22848f",
+        "android_client_info": {
+          "package_name": "app.medora"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "207553276830-u346snmlrde3aj9t1540c4drh3585v5j.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBQXjYUfjU1mFnsD9keCAWFGbx9pNoFKi8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "207553276830-u346snmlrde3aj9t1540c4drh3585v5j.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "207553276830-v2kd1u3pgp0dcm7val24ofhur99vvdel.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.akshaj.medora"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:207553276830:android:daebabd23551a7d322848f",
+        "android_client_info": {
+          "package_name": "com.akshaj.medora"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "207553276830-tl8cr26rbopogitv531916cc4ohi4udr.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.akshaj.medora",
+            "certificate_hash": "d7d6cd3a353e5e905b9ef287df175c0396d4f8a5"
+          }
+        },
+        {
+          "client_id": "207553276830-u346snmlrde3aj9t1540c4drh3585v5j.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBQXjYUfjU1mFnsD9keCAWFGbx9pNoFKi8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "207553276830-u346snmlrde3aj9t1540c4drh3585v5j.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "207553276830-v2kd1u3pgp0dcm7val24ofhur99vvdel.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.akshaj.medora"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

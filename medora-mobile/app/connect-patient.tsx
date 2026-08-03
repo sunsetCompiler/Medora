@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { View, Text, Pressable, ScrollView } from 'react-native';
+import { View, Text, Pressable, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { UserSearch, Clock, CheckCircle2, XCircle } from 'lucide-react-native';
@@ -75,6 +75,7 @@ export default function ConnectPatientScreen() {
 
   return (
     <SafeAreaView className="flex-1 bg-canvas" edges={['left', 'right', 'bottom']}>
+      <KeyboardAvoidingView className="flex-1" behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView className="flex-1 px-5 pt-4" contentContainerClassName="pb-10" keyboardShouldPersistTaps="handled">
         <Text className="text-[26px] font-bold tracking-tight text-neutral-900">Connect to a Patient</Text>
         <Text className="mt-2 text-[14px] leading-5 text-neutral-500">
@@ -155,6 +156,7 @@ export default function ConnectPatientScreen() {
           )}
         </View>
       </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }

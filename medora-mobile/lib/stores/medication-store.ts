@@ -10,6 +10,7 @@ import type {
 import {
   getActiveMedicines,
   addActiveMedicine,
+  addActiveMedicines,
   removeActiveMedicine,
   updateActiveMedicine,
   setMedicineCompleted,
@@ -26,6 +27,7 @@ interface MedicationState {
 
   loadMedicines: (uid: string) => Promise<void>;
   addMedicine: (uid: string, medicine: Medicine) => Promise<void>;
+  addMedicines: (uid: string, medicines: Medicine[]) => Promise<void>;
   removeMedicine: (uid: string, medicineId: string) => Promise<void>;
   updateMedicine: (uid: string, medicine: Medicine) => Promise<void>;
   toggleCompleted: (uid: string, medicineId: string) => Promise<void>;
@@ -73,6 +75,23 @@ export const useMedicationStore = create<MedicationState>((set, get) => ({
   async addMedicine(uid, medicine) {
     await addActiveMedicine(uid, medicine);
     set((state) => ({ medicines: [...state.medicines, medicine] }));
+    await get().refreshSchedule(uid);
+  },
+
+  /**
+   * Adds every medicine from one scanned prescription in a single
+   * atomic write, then refreshes the schedule/reminders exactly once
+   * — see addActiveMedicines' doc comment in lib/firebase/firestore.ts
+   * for why this exists instead of calling addMedicine in a loop:
+   * that pattern could partially save a prescription if interrupted,
+   * and separately re-ran schedule generation + a full notification
+   * cancel-and-reschedule cycle once per medicine instead of once
+   * total.
+   */
+  async addMedicines(uid, medicines) {
+    if (!medicines.length) return;
+    await addActiveMedicines(uid, medicines);
+    set((state) => ({ medicines: [...state.medicines, ...medicines] }));
     await get().refreshSchedule(uid);
   },
 

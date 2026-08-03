@@ -138,6 +138,8 @@ export default function AskMedoraScreen() {
             <Pressable
               onPress={() => clearConversation()}
               hitSlop={8}
+              accessibilityLabel="Clear conversation"
+              accessibilityRole="button"
               className="h-9 w-9 items-center justify-center rounded-full active:bg-neutral-200/60"
             >
               <RotateCcw size={17} color="#737373" />
@@ -231,6 +233,8 @@ export default function AskMedoraScreen() {
           <Pressable
             onPress={() => handleSend()}
             disabled={!input.trim() || isSending}
+            accessibilityLabel="Send message"
+            accessibilityRole="button"
             className={`h-11 w-11 items-center justify-center rounded-full ${
               !input.trim() || isSending ? 'bg-neutral-300' : 'bg-ink active:bg-neutral-800'
             }`}

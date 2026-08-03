@@ -4,6 +4,12 @@ import {
   type SchedulableMedication,
 } from "@/lib/scheduling/generateSchedule";
 import { buildSafetySummary } from "@/lib/scheduling/safetySummary";
+import { verifyRequest, UnauthorizedError } from "@/lib/auth/verifyRequest";
+
+// generateSchedule() checks every medicine against every other for
+// interactions (O(n²)) — capped well above any real person's med list
+// so a malicious payload can't turn this into a CPU-burning request.
+const MAX_MEDICINES = 100;
 
 function isSchedulableMedication(value: unknown): value is SchedulableMedication {
   if (typeof value !== "object" || value === null) return false;
@@ -29,6 +35,13 @@ function isSchedulableMedication(value: unknown): value is SchedulableMedication
  * instead of re-implementing scheduling themselves.
  */
 export async function POST(request: NextRequest) {
+  try {
+    await verifyRequest(request);
+  } catch (err) {
+    if (err instanceof UnauthorizedError) return NextResponse.json({ error: err.message }, { status: 401 });
+    throw err;
+  }
+
   let body: unknown;
 
   try {
@@ -52,8 +65,16 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { schedule, interactions } = generateSchedule(medicines);
-  const safetySummary = buildSafetySummary(medicines.length, interactions);
+  if (medicines.length > MAX_MEDICINES) {
+    return NextResponse.json({ error: "Too many medicines in a single request." }, { status: 413 });
+  }
 
-  return NextResponse.json({ schedule, interactions, safetySummary });
+  try {
+    const { schedule, interactions } = generateSchedule(medicines);
+    const safetySummary = buildSafetySummary(medicines.length, interactions);
+    return NextResponse.json({ schedule, interactions, safetySummary });
+  } catch (err) {
+    console.error("[medora] /api/schedule/generate failed:", err instanceof Error ? err.message : err);
+    return NextResponse.json({ error: "Could not generate a schedule for these medicines." }, { status: 500 });
+  }
 }

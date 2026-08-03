@@ -65,19 +65,24 @@ Return JSON only, in exactly this shape, with no markdown formatting and no pros
 
 Omit a top-level field only if it's genuinely not present. Omit an individual medicine field only if there's truly nothing there for it. Only return an empty medicines array if there is no medicine section visible in the image at all.`;
 
-/** TEMPORARY debug logging for the handwritten-prescription fallback investigation — logs unconditionally, remove once the pipeline is confirmed reliable in production. */
-function logDebug(label: string, data: unknown) {
-  console.info(`[vision-debug] ${label}:`, data);
-}
-
 function stripCodeFences(text: string): string {
   const trimmed = text.trim();
   const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/);
   return fenced ? fenced[1] : trimmed;
 }
 
+// See the identical constant/comment in extractMedicinesWithAI.ts — same
+// rationale: bounds the worst case for adversarial or malformed content
+// (an injected instruction hidden in a handwritten prescription photo)
+// surviving unbounded into fields that get persisted to Firestore and
+// later re-injected into a different LLM call's prompt.
+const MAX_FIELD_LENGTH = 300;
+
 function cleanString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  return trimmed.length > MAX_FIELD_LENGTH ? trimmed.slice(0, MAX_FIELD_LENGTH) : trimmed;
 }
 
 /** Accepts either the intended 0..1 scale or a model mistakenly using 0..100, and always returns a safe 0..1 number. */
@@ -127,7 +132,6 @@ export async function extractWithVision(
 ): Promise<VisionExtractionResult | null> {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) {
-    logDebug("skipped", "ANTHROPIC_API_KEY is not configured — cannot use Vision fallback");
     return null;
   }
 
@@ -160,17 +164,17 @@ export async function extractWithVision(
       (block): block is Anthropic.TextBlock => block.type === "text"
     );
     if (!textBlock) {
-      logDebug("failure", "Vision response contained no text block at all");
+      console.error("[medora] Vision extraction: response contained no text block at all");
       return null;
     }
-
-    logDebug("raw response", textBlock.text);
 
     let parsed: Record<string, unknown>;
     try {
       parsed = JSON.parse(stripCodeFences(textBlock.text)) as Record<string, unknown>;
     } catch (parseErr) {
-      logDebug("failure", `Vision response was not valid JSON: ${(parseErr as Error).message}`);
+      // Deliberately not logging textBlock.text here — it's the raw
+      // model reading of a real prescription photo (potential PHI).
+      console.error("[medora] Vision extraction: response was not valid JSON:", (parseErr as Error).message);
       return null;
     }
 
@@ -181,30 +185,14 @@ export async function extractWithVision(
     };
 
     const rawMedicines = Array.isArray(parsed.medicines) ? parsed.medicines : [];
-    if (!Array.isArray(parsed.medicines)) {
-      logDebug(
-        "warning",
-        `Vision JSON had no "medicines" array (got ${typeof parsed.medicines}) — treating as zero medicines`
-      );
-    }
 
     const lines = rawMedicines
       .map(toExtractedMedicineLine)
       .filter((line): line is ExtractedMedicineLine => line !== null);
 
-    if (rawMedicines.length > 0 && lines.length < rawMedicines.length) {
-      logDebug(
-        "warning",
-        `Vision returned ${rawMedicines.length} medicine item(s) but only ${lines.length} had a usable name — the rest were dropped`
-      );
-    }
-
-    logDebug("meta", meta);
-    logDebug("extracted lines", lines);
-
     return { meta, lines };
   } catch (err) {
-    logDebug("failure", `Vision call threw: ${err instanceof Error ? err.message : String(err)}`);
+    console.error("[medora] Vision extraction call failed:", err instanceof Error ? err.message : err);
     return null;
   }
 }

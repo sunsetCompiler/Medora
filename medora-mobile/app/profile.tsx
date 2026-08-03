@@ -105,6 +105,8 @@ export default function ProfileScreen() {
                 <Pressable
                   onPress={() => setEditing(false)}
                   disabled={saving}
+                  accessibilityLabel="Cancel editing name"
+                  accessibilityRole="button"
                   className="h-11 w-11 items-center justify-center rounded-full bg-neutral-100 active:bg-neutral-200"
                 >
                   <X size={19} color="#171717" />

@@ -1,5 +1,9 @@
 
 .DS_Store
 .expo/
-
+.env.local
+.env*.local
 *.zip
+
+# Claude Code's local session/tool config — machine-specific, never shared.
+.claude/

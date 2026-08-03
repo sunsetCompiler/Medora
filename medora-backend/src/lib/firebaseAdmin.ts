@@ -2,6 +2,7 @@ import "server-only";
 import { cert, getApps, initializeApp, type App } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
+import { getStorage } from "firebase-admin/storage";
 
 /**
  * Server-only Firebase Admin SDK — this is what lets medora-backend
@@ -43,7 +44,13 @@ function getAdminApp(): App {
     );
   }
 
-  return initializeApp({ credential: cert({ projectId, clientEmail, privateKey }) });
+  // Optional — only needed by getAdminStorage() (account deletion's file
+  // cleanup). Defaults to the modern bucket-naming convention, which
+  // matches this project; set explicitly if a project predates it and
+  // still uses the older `{projectId}.appspot.com` bucket.
+  const storageBucket = process.env.FIREBASE_STORAGE_BUCKET ?? `${projectId}.firebasestorage.app`;
+
+  return initializeApp({ credential: cert({ projectId, clientEmail, privateKey }), storageBucket });
 }
 
 export function getAdminAuth() {
@@ -52,4 +59,8 @@ export function getAdminAuth() {
 
 export function getAdminFirestore() {
   return getFirestore(getAdminApp());
+}
+
+export function getAdminStorage() {
+  return getStorage(getAdminApp());
 }

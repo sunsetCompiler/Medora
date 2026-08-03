@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { retrieveRelevantMedicines } from "@/lib/assistant/searchMedicine";
 import { ollamaChat } from "@/lib/assistant/ollama";
+import { verifyRequest, UnauthorizedError } from "@/lib/auth/verifyRequest";
+import { checkRateLimit } from "@/lib/rateLimit";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -130,14 +132,43 @@ function buildContext(context?: AssistantContext): string {
     : "No current medicines are available.";
 }
 
+// This hits a real, metered LLM call (Anthropic in production) per
+// request — an unauthenticated caller could otherwise run up real
+// cost with no signed-in Medora account at all. Bounds below (message
+// count/length) guard against a single authenticated-but-malicious
+// caller sending an absurdly large prompt.
+const MAX_MESSAGES = 40;
+const MAX_MESSAGE_LENGTH = 4000;
+// A real conversational back-and-forth easily sends more messages than the
+// OCR/extraction routes see requests — this limit is generous enough for
+// normal chat use while still bounding a scripted flood.
+const RATE_LIMIT_MAX = 20;
+const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
+
 export async function POST(req: NextRequest) {
+  let uid: string;
   try {
-    const body = await req.json();
+    ({ uid } = await verifyRequest(req));
+  } catch (err) {
+    if (err instanceof UnauthorizedError) return NextResponse.json({ error: err.message }, { status: 401 });
+    throw err;
+  }
 
-    const messages = body.messages as ChatMessage[];
-    const context = body.context as AssistantContext | undefined;
+  const rateLimit = await checkRateLimit(uid, "assistant-chat", RATE_LIMIT_MAX, RATE_LIMIT_WINDOW_MS);
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      { error: "Too many messages in a short time. Please wait a moment and try again." },
+      { status: 429, headers: { "Retry-After": String(rateLimit.retryAfterSeconds) } }
+    );
+  }
 
-    if (!messages || messages.length === 0) {
+  try {
+    const body = await req.json().catch(() => null);
+
+    const messages = body?.messages as ChatMessage[] | undefined;
+    const context = body?.context as AssistantContext | undefined;
+
+    if (!Array.isArray(messages) || messages.length === 0) {
       return NextResponse.json(
         {
           error: "No messages provided.",
@@ -146,6 +177,10 @@ export async function POST(req: NextRequest) {
           status: 400,
         }
       );
+    }
+
+    if (messages.length > MAX_MESSAGES || messages.some((m) => typeof m.content !== "string" || m.content.length > MAX_MESSAGE_LENGTH)) {
+      return NextResponse.json({ error: "That message is too long or there's too much conversation history." }, { status: 400 });
     }
 
     const question = messages[messages.length - 1].content;

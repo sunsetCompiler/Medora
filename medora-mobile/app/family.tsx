@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { View, Text, Pressable, ScrollView, Alert } from 'react-native';
+import { View, Text, Pressable, ScrollView, Alert, KeyboardAvoidingView, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { router } from 'expo-router';
@@ -174,6 +174,7 @@ export default function FamilyScreen() {
 
   return (
     <SafeAreaView className="flex-1 bg-canvas" edges={['left', 'right', 'bottom']}>
+      <KeyboardAvoidingView className="flex-1" behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView className="flex-1 px-5 pt-4" contentContainerClassName="pb-10" keyboardShouldPersistTaps="handled">
         <Text className="text-[26px] font-bold tracking-tight text-neutral-900">Family & Caregivers</Text>
         <Text className="mt-2 text-[14px] leading-5 text-neutral-500">
@@ -347,6 +348,8 @@ export default function FamilyScreen() {
                     onPress={() => handleCancelInvitation(inv.id)}
                     disabled={respondingId === inv.id}
                     hitSlop={8}
+                    accessibilityLabel={`Cancel invitation to ${inv.linkedName}`}
+                    accessibilityRole="button"
                     className="h-8 w-8 items-center justify-center rounded-full active:bg-neutral-100"
                   >
                     <X size={15} color="#a3a3a3" />
@@ -395,6 +398,8 @@ export default function FamilyScreen() {
                     <Pressable
                       onPress={() => handleRevoke(caregiver.id, caregiver.name)}
                       hitSlop={8}
+                      accessibilityLabel={`Revoke access for ${caregiver.name}`}
+                      accessibilityRole="button"
                       className="h-8 w-8 items-center justify-center rounded-full active:bg-neutral-100"
                     >
                       <Trash2 size={15} color="#a3a3a3" />
@@ -406,6 +411,7 @@ export default function FamilyScreen() {
           )}
         </View>
       </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }

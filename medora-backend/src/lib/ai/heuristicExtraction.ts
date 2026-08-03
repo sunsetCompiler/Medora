@@ -356,9 +356,6 @@ export function heuristicExtract(ocrText: string): HeuristicCandidate[] {
 
   for (const original of lines) {
     const originalLine = original.replace(LEADING_MARKER_PATTERN, "");
-
-    console.log("OCR LINE:", JSON.stringify(originalLine));
-    console.log("Starts new medicine?", DOSAGE_FORM_PATTERN.test(originalLine));
     const normalized = normalizeOCRText(originalLine);
 
     // Negligible/garbage lines (empty after normalizing, or a bare

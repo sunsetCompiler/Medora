@@ -118,14 +118,6 @@ export default function SettingsScreen() {
                   trackColor={{ false: '#e5e5e5', true: '#171717' }}
                 />
               </View>
-              <View className="mt-3 flex-row items-center justify-between">
-                <Text className="text-[15px] text-neutral-700">Email reminders</Text>
-                <Switch
-                  value={preferences.emailEnabled}
-                  onValueChange={(v) => updatePreference('emailEnabled', v)}
-                  trackColor={{ false: '#e5e5e5', true: '#171717' }}
-                />
-              </View>
             </>
           )}
         </Card>

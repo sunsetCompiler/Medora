@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { Copy, Check, RotateCcw } from 'lucide-react-native';
@@ -25,14 +25,21 @@ interface ChatBubbleProps {
  * register the design brief asks for, without over-decorating a
  * screen that's fundamentally about trustworthy, readable text.
  */
-export function ChatBubble({ message, canRegenerate, onRegenerate }: ChatBubbleProps) {
+export const ChatBubble = memo(function ChatBubble({ message, canRegenerate, onRegenerate }: ChatBubbleProps) {
   const [copied, setCopied] = useState(false);
   const isUser = message.role === 'user';
+  const copiedTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimeoutRef.current) clearTimeout(copiedTimeoutRef.current);
+    };
+  }, []);
 
   async function handleCopy() {
     await Clipboard.setStringAsync(message.content);
     setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    copiedTimeoutRef.current = setTimeout(() => setCopied(false), 1500);
   }
 
   if (isUser) {
@@ -91,4 +98,4 @@ export function ChatBubble({ message, canRegenerate, onRegenerate }: ChatBubbleP
       </View>
     </View>
   );
-}
+});

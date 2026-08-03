@@ -82,10 +82,6 @@ export default function NotificationsScreen() {
           </View>
         </Card>
 
-        <Text className="mt-6 text-[13px] leading-5 text-neutral-500">
-          Email reminders can be toggled in Settings — the backend sends those independently
-          of what&apos;s configured here.
-        </Text>
       </ScrollView>
     </SafeAreaView>
   );

@@ -53,6 +53,19 @@ export async function POST(request: NextRequest) {
     throw err;
   }
 
+  try {
+    return await handleEvent(request, caller);
+  } catch (err) {
+    // A transient Firestore/Expo hiccup here shouldn't surface as a raw
+    // 500 with no context — this route only ever sends a best-effort
+    // push notification, never mutates data, so "failed to notify" is
+    // the accurate, safe thing to report either way.
+    console.error("[medora] /api/notifications/relationship-event failed", err);
+    return NextResponse.json({ error: "Could not send this notification right now." }, { status: 500 });
+  }
+}
+
+async function handleEvent(request: NextRequest, caller: { uid: string; email: string | null }) {
   const body = await request.json().catch(() => null);
   const event = body?.event as RelationshipEvent | undefined;
   if (!event) return NextResponse.json({ error: "event is required." }, { status: 400 });

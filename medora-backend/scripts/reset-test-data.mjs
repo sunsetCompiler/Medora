@@ -34,8 +34,8 @@ import { getAuth } from "firebase-admin/auth";
 // Emails are matched case-insensitively/trimmed automatically.
 // ============================================================
 const TEST_EMAILS = [
-  // "test-patient@example.com",
-  // "test-caregiver@example.com",
+  "akshaj.panjnani@gmail.com",
+  "shriti.panjnani@gmail.com",
 ];
 
 const CONFIRM = process.argv.includes("--confirm");

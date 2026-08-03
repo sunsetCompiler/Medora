@@ -126,6 +126,7 @@ export default function AppointmentsScreen() {
   const [saving, setSaving] = useState(false);
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
   const [rescheduling, setRescheduling] = useState<Appointment | null>(null);
+  const [confirmingReschedule, setConfirmingReschedule] = useState(false);
   const [rescheduleDate, setRescheduleDate] = useState(toIsoDate(new Date()));
   const [rescheduleTime, setRescheduleTime] = useState('10:00');
 
@@ -311,9 +312,14 @@ export default function AppointmentsScreen() {
   }
 
   async function handleConfirmReschedule() {
-    if (!user || !rescheduling) return;
-    await reschedule(user.uid, rescheduling.id, rescheduleDate, rescheduleTime);
-    setRescheduling(null);
+    if (!user || !rescheduling || confirmingReschedule) return;
+    setConfirmingReschedule(true);
+    try {
+      await reschedule(user.uid, rescheduling.id, rescheduleDate, rescheduleTime);
+      setRescheduling(null);
+    } finally {
+      setConfirmingReschedule(false);
+    }
   }
 
   return (
@@ -340,7 +346,11 @@ export default function AppointmentsScreen() {
                 <Button label="Cancel" variant="secondary" onPress={() => setRescheduling(null)} />
               </View>
               <View className="flex-1">
-                <Button label="Confirm" onPress={handleConfirmReschedule} />
+                <Button
+                  label={confirmingReschedule ? 'Confirming...' : 'Confirm'}
+                  loading={confirmingReschedule}
+                  onPress={handleConfirmReschedule}
+                />
               </View>
             </View>
           </Card>
@@ -477,7 +487,12 @@ export default function AppointmentsScreen() {
                   <View key={att.id} className="flex-row items-center gap-2 rounded-xl bg-neutral-50 px-3 py-2.5">
                     {att.kind === 'pdf' ? <FileText size={16} color="#737373" /> : <ImageIcon size={16} color="#737373" />}
                     <Text className="flex-1 text-[13px] text-neutral-700" numberOfLines={1}>{att.name}</Text>
-                    <Pressable onPress={() => removeAttachment(att.id)} hitSlop={8}>
+                    <Pressable
+                      onPress={() => removeAttachment(att.id)}
+                      hitSlop={8}
+                      accessibilityLabel={`Remove ${att.name}`}
+                      accessibilityRole="button"
+                    >
                       <X size={15} color="#a3a3a3" />
                     </Pressable>
                   </View>
@@ -623,6 +638,8 @@ export default function AppointmentsScreen() {
                         <Pressable
                           onPress={() => handleDelete(appt.id, appt.doctorName)}
                           hitSlop={8}
+                          accessibilityLabel={`Delete appointment with Dr. ${appt.doctorName}`}
+                          accessibilityRole="button"
                           className="h-8 w-8 items-center justify-center rounded-full active:bg-neutral-100"
                         >
                           <Trash2 size={16} color="#a3a3a3" />

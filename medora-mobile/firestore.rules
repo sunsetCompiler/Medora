@@ -202,6 +202,14 @@ service cloud.firestore {
       }
     }
 
+    match /rateLimits/{limitId} {
+      // Written only by medora-backend's Admin SDK (see lib/rateLimit.ts),
+      // which bypasses these rules entirely — no client ever needs
+      // access, and a client must never be able to read or reset its own
+      // rate-limit counter.
+      allow read, write: if false;
+    }
+
     // Email -> uid lookup, used to check "does this email have a
     // Medora account" when sending an invitation or connection
     // request. Single-document reads only — never listable/enumerable,
@@ -215,7 +223,15 @@ service cloud.firestore {
     match /caregiverInvitations/{invitationId} {
       allow read: if isInvitationPatient(resource.data) || isInvitationLinkedParty(resource.data);
 
-      allow create: if isSignedIn() && (
+      // status must start 'pending' — without this, nothing stopped a
+      // caller from creating a document that's already
+      // status: 'accepted' on arrival. That alone never grants actual
+      // data access (the real grant is the separate, separately-
+      // guarded users/{patientUid}/caregivers/{uid} record, which only
+      // the patient can ever write), but it could plant a fake
+      // "accepted" invitation the patient's own UI would then render
+      // as if a real request had gone through the real approval flow.
+      allow create: if isSignedIn() && request.resource.data.status == 'pending' && (
         (request.resource.data.direction == 'patient_initiated' &&
          request.resource.data.patientUid == request.auth.uid) ||
         (request.resource.data.direction == 'linked_user_initiated' &&

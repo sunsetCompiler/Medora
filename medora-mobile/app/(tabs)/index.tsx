@@ -266,6 +266,9 @@ export default function DashboardScreen() {
                               if (user) toggleCompleted(user.uid, medicine.id);
                             }}
                             hitSlop={8}
+                            accessibilityLabel={`Mark ${medicine.name} as taken`}
+                            accessibilityRole="checkbox"
+                            accessibilityState={{ checked: medicine.completed }}
                             className={`h-8 w-8 items-center justify-center rounded-full border-2 ${
                               medicine.completed
                                 ? 'border-green-500 bg-green-500'
@@ -307,6 +310,8 @@ export default function DashboardScreen() {
                               handleDeleteMedicine(medicine.id, medicine.name);
                             }}
                             hitSlop={8}
+                            accessibilityLabel={`Delete ${medicine.name}`}
+                            accessibilityRole="button"
                             className="h-9 w-9 items-center justify-center rounded-full active:bg-neutral-100"
                           >
                             <Trash2 size={17} color="#a3a3a3" />

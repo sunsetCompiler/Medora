@@ -13,10 +13,23 @@ expo-env.d.ts
 .kotlin/
 *.orig.*
 *.jks
+*.keystore
 *.p8
 *.p12
 *.key
 *.mobileprovision
+
+# Secrets / credentials — never committed under any name
+service-account*.json
+firebase-adminsdk*.json
+*-firebase-adminsdk-*.json
+
+# Firebase local emulator artifacts (may contain seeded/test data)
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+database-debug.log
+pubsub-debug.log
 
 # Metro
 .metro-health-check*

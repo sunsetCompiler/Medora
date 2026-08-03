@@ -1,4 +1,5 @@
 import axios from "axios";
+import { auth } from "@/lib/firebase/config";
 
 /**
  * medora-backend's URL. Set EXPO_PUBLIC_API_URL in your .env (or
@@ -24,6 +25,28 @@ export const apiClient = axios.create({
   headers: { "Content-Type": "application/json" },
 });
 
+/**
+ * Attaches the signed-in user's Firebase ID token to every request
+ * that doesn't already carry an Authorization header (a handful of
+ * call sites, e.g. lib/api/invitationsBackend.ts, set one explicitly
+ * per-call already and are left untouched). Several medora-backend
+ * routes — OCR, AI extraction, Ask Medora, safety lookups, scheduling
+ * — used to accept requests from anyone with no signed-in account at
+ * all; they now require this token server-side (see verifyRequest()
+ * on that side), so every request from this client needs to carry it.
+ * Best-effort here: if no user is signed in, the request goes out
+ * without the header and the backend correctly rejects it with 401 —
+ * this interceptor never throws or blocks a request itself, since
+ * some call sites may legitimately run before a session exists.
+ */
+apiClient.interceptors.request.use(async (config) => {
+  if (!config.headers?.Authorization) {
+    const token = await auth.currentUser?.getIdToken().catch(() => undefined);
+    if (token) config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -37,11 +60,20 @@ export class ApiError extends Error {
 /** Normalizes axios errors into a consistent, user-presentable error. */
 export function toApiError(error: unknown): ApiError {
   if (axios.isAxiosError(error)) {
+    // No `response` at all means the request never reached the server
+    // (offline, DNS failure, the backend is completely down, or the
+    // 60s timeout above elapsed) — axios's own message for this is the
+    // literal string "Network Error", which isn't something to show a
+    // person mid-prescription-scan. A response WITH a status still
+    // prefers the backend's own structured { error } message.
+    if (!error.response) {
+      return new ApiError("You appear to be offline. Check your connection and try again.");
+    }
     const message =
-      (error.response?.data as { error?: string } | undefined)?.error ??
+      (error.response.data as { error?: string } | undefined)?.error ??
       error.message ??
       "Something went wrong talking to the server.";
-    return new ApiError(message, error.response?.status);
+    return new ApiError(message, error.response.status);
   }
   if (error instanceof Error) return new ApiError(error.message);
   return new ApiError("Something went wrong talking to the server.");

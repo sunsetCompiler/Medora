@@ -56,58 +56,92 @@ export async function POST(request: NextRequest) {
 
   const db = getAdminFirestore();
   const ref = db.doc(`caregiverInvitations/${invitationId}`);
-  const snap = await ref.get();
-  if (!snap.exists) {
-    return NextResponse.json({ error: "This invitation no longer exists." }, { status: 404 });
-  }
-  const invitation = snap.data() as InvitationDoc;
 
-  const patientUid = invPatientUid(invitation);
-  if (patientUid !== caller.uid) {
-    return NextResponse.json({ error: "You didn't send this invitation." }, { status: 403 });
-  }
-  if (invDirection(invitation) !== "patient_initiated") {
-    return NextResponse.json({ error: "Only patient-sent invitations have an email to send." }, { status: 400 });
-  }
-  if (invLinkedUid(invitation)) {
-    // The recipient already has an account — nothing to email, they're notified in-app/via push instead.
-    return NextResponse.json({ ok: true, skipped: "recipient-has-account" });
-  }
-  if (invitation.emailStatus) {
-    // Already attempted (e.g. a duplicate/retried client call) — idempotent no-op rather than re-sending.
-    return NextResponse.json({ ok: true, skipped: "already-attempted", emailStatus: invitation.emailStatus });
+  // A plain get()-then-set() has a real race: two near-simultaneous
+  // calls for the same invitation (a double-tap on "resend," or a
+  // client retry after a slow/ambiguous response) could both read
+  // emailStatus as unset before either write landed, and both go on
+  // to send the email. The transaction atomically "claims" the send
+  // (marking emailStatus "sending") — Firestore serializes conflicting
+  // transactions, so only one caller can ever win that claim; the
+  // actual Resend call happens outside the transaction, since a slow
+  // network call has no place inside one.
+  let claim: {
+    toEmail: string;
+    patientName: string;
+    recipientName: string;
+    relationshipType: string;
+    relationshipLabel: string;
+    expiryText: string | null;
+  } | null = null;
+
+  try {
+    claim = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) throw new RouteError(404, "This invitation no longer exists.");
+      const invitation = snap.data() as InvitationDoc;
+
+      const patientUid = invPatientUid(invitation);
+      if (patientUid !== caller.uid) throw new RouteError(403, "You didn't send this invitation.");
+      if (invDirection(invitation) !== "patient_initiated") {
+        throw new RouteError(400, "Only patient-sent invitations have an email to send.");
+      }
+      if (invLinkedUid(invitation)) {
+        // The recipient already has an account — nothing to email, they're notified in-app/via push instead.
+        throw new SkipSignal("recipient-has-account");
+      }
+      if (invitation.emailStatus) {
+        // Already attempted or currently being attempted by a concurrent call — idempotent no-op.
+        throw new SkipSignal("already-attempted", invitation.emailStatus);
+      }
+
+      const toEmail = invLinkedEmail(invitation);
+      if (!toEmail) throw new RouteError(400, "This invitation has no recipient email.");
+
+      tx.set(ref, { emailStatus: "sending" }, { merge: true });
+
+      return {
+        toEmail,
+        patientName: sanitizeLine(invPatientName(invitation)),
+        recipientName: sanitizeLine(invLinkedName(invitation)),
+        relationshipType: invRelationshipType(invitation),
+        relationshipLabel: sanitizeLine(invRelationshipLabel(invitation)),
+        expiryText: formatExpiry(invitation.expiresAt?.toDate() ?? null),
+      };
+    });
+  } catch (err) {
+    if (err instanceof SkipSignal) return NextResponse.json({ ok: true, skipped: err.reason, emailStatus: err.emailStatus });
+    if (err instanceof RouteError) return NextResponse.json({ error: err.message }, { status: err.status });
+    console.error("[medora] /api/invitations/send-email failed to claim send", err);
+    return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });
   }
 
-  const toEmail = invLinkedEmail(invitation);
-  if (!toEmail) {
-    return NextResponse.json({ error: "This invitation has no recipient email." }, { status: 400 });
-  }
-
-  const patientName = sanitizeLine(invPatientName(invitation));
-  const recipientName = sanitizeLine(invLinkedName(invitation));
-  const relationshipType = invRelationshipType(invitation);
-  const relationshipLabel = sanitizeLine(invRelationshipLabel(invitation));
-  const expiryText = formatExpiry(invitation.expiresAt?.toDate() ?? null);
-
-  const params = new URLSearchParams({ role: relationshipType, name: patientName });
+  const params = new URLSearchParams({ role: claim.relationshipType, name: claim.patientName });
   const inviteLink = `medoramobile://invite/${invitationId}?${params.toString()}`;
 
-  const { sent, isTestSender } = await sendInvitationViaResend(toEmail, {
-    patientName,
-    recipientName,
-    relationshipType,
-    relationshipLabel,
+  const { sent, isTestSender } = await sendInvitationViaResend(claim.toEmail, {
+    patientName: claim.patientName,
+    recipientName: claim.recipientName,
+    relationshipType: claim.relationshipType,
+    relationshipLabel: claim.relationshipLabel,
     inviteLink,
-    expiryText,
+    expiryText: claim.expiryText,
   });
 
-  await ref.set(
-    {
-      emailStatus: sent ? (isTestSender ? "sent_test_sender" : "sent") : "failed",
-      emailAttemptedAt: new Date().toISOString(),
-    },
-    { merge: true }
-  );
+  const emailStatus = sent ? (isTestSender ? "sent_test_sender" : "sent") : "failed";
+  await ref.set({ emailStatus, emailAttemptedAt: new Date().toISOString() }, { merge: true });
 
-  return NextResponse.json({ ok: sent, emailStatus: sent ? (isTestSender ? "sent_test_sender" : "sent") : "failed" });
+  return NextResponse.json({ ok: sent, emailStatus });
+}
+
+class RouteError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+class SkipSignal extends Error {
+  constructor(public reason: string, public emailStatus?: string) {
+    super(reason);
+  }
 }

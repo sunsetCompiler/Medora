@@ -138,11 +138,11 @@ export default function MedicineDetailScreen() {
               .filter((w) => w.found)
               .map((w) => (
                 <Card key={w.ingredient} className="mt-3">
-                  <Text className="font-medium text-neutral-900">{w.ingredient}</Text>
+                  <ReadingText baseSize={15} className="font-medium text-neutral-900">{w.ingredient}</ReadingText>
                   {w.sections.map((section) => (
                     <View key={section.label} className="mt-2">
-                      <Text className="text-[13px] font-semibold text-neutral-600">{section.label}</Text>
-                      <Text className="mt-1 text-[13px] leading-5 text-neutral-600">{section.text}</Text>
+                      <ReadingText baseSize={13} className="font-semibold text-neutral-600">{section.label}</ReadingText>
+                      <ReadingText baseSize={13} baseLineHeight={20} className="mt-1 text-neutral-600">{section.text}</ReadingText>
                     </View>
                   ))}
                 </Card>

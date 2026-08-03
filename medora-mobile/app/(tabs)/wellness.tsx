@@ -138,7 +138,7 @@ export default function WellnessScreen() {
                 <ReadingText baseSize={14} className="mt-3 text-neutral-600">
                   {resolveExerciseInstructions(physicalExercise, mobility)}
                 </ReadingText>
-                <Text className="mt-2 text-[12px] text-neutral-400">{physicalExercise.minutes}</Text>
+                <ReadingText baseSize={12} className="mt-2 text-neutral-400">{physicalExercise.minutes}</ReadingText>
                 <View className="mt-4">
                   {physicalDone ? (
                     <View className="flex-row items-center justify-center gap-2 rounded-full bg-green-50 py-3">
@@ -170,7 +170,7 @@ export default function WellnessScreen() {
                 <ReadingText baseSize={14} className="mt-3 text-neutral-600">
                   {brainActivity.instructions}
                 </ReadingText>
-                <Text className="mt-2 text-[12px] text-neutral-400">{brainActivity.minutes}</Text>
+                <ReadingText baseSize={12} className="mt-2 text-neutral-400">{brainActivity.minutes}</ReadingText>
                 <View className="mt-4">
                   {brainDone ? (
                     <View className="flex-row items-center justify-center gap-2 rounded-full bg-green-50 py-3">

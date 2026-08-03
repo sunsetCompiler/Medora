@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { View, Text, ScrollView, Image, Pressable, Alert } from 'react-native';
+import { View, Text, ScrollView, Pressable, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useNavigation, router } from 'expo-router';
 import { Stethoscope, Building2, ClipboardList, Clock, FileX, Trash2, Sparkles } from 'lucide-react-native';
@@ -9,7 +9,7 @@ import { useMedicationStore } from '@/lib/stores/medication-store';
 import { usePrescriptionHistoryStore } from '@/lib/stores/prescription-history-store';
 import { askMedoraAboutMedicine } from '@/lib/assistant/askMedoraAboutMedicine';
 import { getPrescriptionById, deletePrescriptionCascade, type PrescriptionRecord } from '@/lib/firebase/firestore';
-import { Card, EmptyState, Skeleton, ReadingText } from '@/components/ui';
+import { Card, EmptyState, Skeleton, ReadingText, CachedImage } from '@/components/ui';
 
 export default function PrescriptionDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -61,6 +61,8 @@ export default function PrescriptionDetailScreen() {
         <Pressable
           onPress={handleDeletePress}
           hitSlop={8}
+          accessibilityLabel="Delete this prescription"
+          accessibilityRole="button"
           className="h-9 w-9 items-center justify-center rounded-full active:bg-neutral-100"
         >
           <Trash2 size={20} color="#dc2626" />
@@ -92,7 +94,7 @@ export default function PrescriptionDetailScreen() {
             </Text>
 
             {record.imageUrl && (
-              <Image source={{ uri: record.imageUrl }} className="mt-5 h-56 w-full rounded-hero" resizeMode="contain" />
+              <CachedImage source={{ uri: record.imageUrl }} className="mt-5 h-56 w-full rounded-hero" contentFit="contain" />
             )}
 
             {(record.doctorName || record.clinicName || record.diagnosis) && (

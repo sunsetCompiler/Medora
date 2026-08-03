@@ -50,6 +50,18 @@ export const useAppointmentStore = create<AppointmentState>((set, get) => ({
     try {
       const appointments = await getAppointments(uid);
       set({ appointments: sortByDateTime(appointments) });
+      // Proactively (re)confirm reminders for every upcoming appointment on
+      // every load — scheduleAppointmentReminders is idempotent (deterministic
+      // per-appointment notification ids, cancel-then-reschedule internally),
+      // so this is safe to run unconditionally. This is what makes appointment
+      // reminders self-healing: if anything ever wiped them (see the fix in
+      // lib/notifications/schedule-reminders.ts), the next load restores them
+      // without the user needing to manually re-open and re-save each one.
+      await Promise.all(
+        appointments
+          .filter((a) => a.status === "upcoming")
+          .map((a) => scheduleAppointmentReminders(a).catch(() => {}))
+      );
     } finally {
       set({ isLoading: false });
     }

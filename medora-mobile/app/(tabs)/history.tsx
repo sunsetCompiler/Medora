@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { View, Text, FlatList, Pressable, Image } from 'react-native';
+import { View, Text, FlatList, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { useFocusEffect } from '@react-navigation/native';
@@ -7,7 +7,7 @@ import { FileText, ChevronRight, Pill } from 'lucide-react-native';
 
 import { useAuthStore } from '@/lib/stores/auth-store';
 import { usePrescriptionHistoryStore } from '@/lib/stores/prescription-history-store';
-import { Card, PageHeading, EmptyState, SkeletonList, FadeIn, ReadingText } from '@/components/ui';
+import { Card, PageHeading, EmptyState, SkeletonList, FadeIn, ReadingText, CachedImage } from '@/components/ui';
 
 export default function HistoryScreen() {
   const user = useAuthStore((s) => s.user);
@@ -60,7 +60,7 @@ export default function HistoryScreen() {
               <Pressable onPress={() => router.push({ pathname: '/history/[id]', params: { id: item.id } })}>
                 <Card padding="sm" className="flex-row items-center gap-4">
                   {item.imageUrl ? (
-                    <Image source={{ uri: item.imageUrl }} className="h-14 w-14 rounded-2xl" />
+                    <CachedImage source={{ uri: item.imageUrl }} className="h-14 w-14 rounded-2xl" />
                   ) : (
                     <View className="h-14 w-14 items-center justify-center rounded-2xl bg-neutral-100">
                       <Pill size={22} color="#a3a3a3" />

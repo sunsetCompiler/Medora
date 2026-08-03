@@ -66,8 +66,24 @@ function stripCodeFences(text: string): string {
   return fenced ? fenced[1] : trimmed;
 }
 
+// Generous enough for any legitimate value here (doctor/clinic name,
+// diagnosis phrase, dosage instruction) while still bounding the worst
+// case: nothing stops adversarial text baked into a photo (e.g. an
+// injected instruction hidden in a "diagnosis" line) from surviving
+// unbounded into these fields today — they're only checked for being a
+// non-empty string, with no length cap. This is a narrow, low-likelihood
+// (a human reviews the extraction on-screen before it's saved) but real
+// second-order risk: these fields are persisted to Firestore and later
+// re-injected verbatim into a DIFFERENT LLM call's prompt via
+// /api/assistant/chat's buildContext(). A bound here doesn't require
+// understanding or filtering content, just capping its size.
+const MAX_FIELD_LENGTH = 300;
+
 function cleanString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  return trimmed.length > MAX_FIELD_LENGTH ? trimmed.slice(0, MAX_FIELD_LENGTH) : trimmed;
 }
 
 /** The only fields Anthropic is ever allowed to contribute — deliberately excludes any name field. */
@@ -253,9 +269,6 @@ export async function extractMedicinesWithAI(ocrText: string): Promise<{
 }> {
   const visionEnvelope = decodeVisionEnvelope(ocrText);
   if (visionEnvelope) {
-    // TEMPORARY debug logging for the handwritten-prescription fallback
-    // investigation — remove once the pipeline is confirmed reliable.
-    console.info("[extract-debug] using Vision envelope, lines:", visionEnvelope.lines);
     return { lines: visionEnvelope.lines, usedAI: true, meta: visionEnvelope.meta };
   }
 
@@ -301,7 +314,6 @@ export async function extractMedicinesWithAI(ocrText: string): Promise<{
       };
     });
 
-    console.info("[extract-debug] printed pipeline lines:", lines);
     return { lines, usedAI: true, meta };
   } catch {
     return { lines: candidates.map(candidateToExtractedLine), usedAI: false, meta: {} };

@@ -60,29 +60,30 @@ export function CaregiverDashboardScreen() {
         try {
           const assignments = await getCaregiverAssignments(user!.uid);
           if (!cancelled) setAssignments(assignments);
-          const results: AssignmentData[] = [];
 
-          for (const assignment of assignments) {
-            const [medicines, appointments, wellness] = await Promise.all([
-              assignment.permissions.viewMedicines || assignment.permissions.viewAdherence
-                ? getActiveMedicines(assignment.careRecipientUid).catch(() => [])
-                : Promise.resolve([]),
-              assignment.permissions.viewAppointments
-                ? getAppointments(assignment.careRecipientUid).catch(() => [])
-                : Promise.resolve([] as Appointment[]),
-              assignment.permissions.receiveWellnessUpdates
-                ? getWellnessState(assignment.careRecipientUid).catch(() => null)
-                : Promise.resolve(null),
-            ]);
+          const results = await Promise.all(
+            assignments.map(async (assignment) => {
+              const [medicines, appointments, wellness] = await Promise.all([
+                assignment.permissions.viewMedicines || assignment.permissions.viewAdherence
+                  ? getActiveMedicines(assignment.careRecipientUid).catch(() => [])
+                  : Promise.resolve([]),
+                assignment.permissions.viewAppointments
+                  ? getAppointments(assignment.careRecipientUid).catch(() => [])
+                  : Promise.resolve([] as Appointment[]),
+                assignment.permissions.receiveWellnessUpdates
+                  ? getWellnessState(assignment.careRecipientUid).catch(() => null)
+                  : Promise.resolve(null),
+              ]);
 
-            results.push({
-              assignment,
-              medicines,
-              upcomingAppointment: getNextUpcomingAppointment(appointments),
-              streak: wellness ? getCurrentStreak(wellness.completions ?? {}) : 0,
-              weeklyRatio: wellness ? getWeeklyCompletionRatio(wellness.completions ?? {}) : 0,
-            });
-          }
+              return {
+                assignment,
+                medicines,
+                upcomingAppointment: getNextUpcomingAppointment(appointments),
+                streak: wellness ? getCurrentStreak(wellness.completions ?? {}) : 0,
+                weeklyRatio: wellness ? getWeeklyCompletionRatio(wellness.completions ?? {}) : 0,
+              };
+            })
+          );
 
           if (!cancelled) setData(results);
         } catch (err) {

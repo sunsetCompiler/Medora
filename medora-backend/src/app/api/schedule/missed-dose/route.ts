@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getMissedDoseStatus } from "@/lib/scheduling/missedDose";
 import type { MedicationSchedule } from "@/lib/scheduling/types";
+import { verifyRequest, UnauthorizedError } from "@/lib/auth/verifyRequest";
 
 function isMedicationSchedule(value: unknown): value is MedicationSchedule {
   if (typeof value !== "object" || value === null) return false;
@@ -24,6 +25,13 @@ function isMedicationSchedule(value: unknown): value is MedicationSchedule {
  * conservative, non-invented guidance as the web app.
  */
 export async function POST(request: NextRequest) {
+  try {
+    await verifyRequest(request);
+  } catch (err) {
+    if (err instanceof UnauthorizedError) return NextResponse.json({ error: err.message }, { status: 401 });
+    throw err;
+  }
+
   let body: unknown;
 
   try {

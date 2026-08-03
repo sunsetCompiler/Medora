@@ -7,18 +7,19 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "postinstall": "node scripts/build-medicine-database.mjs",
     "build:medicines": "node scripts/build-medicine-database.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.32.1",
+    "@anthropic-ai/sdk": "^0.115.0",
     "@tesseract.js-data/eng": "^1.0.0",
     "firebase-admin": "^14.2.0",
     "framer-motion": "^11.15.0",
     "lucide-react": "^0.454.0",
-    "next": "15.1.11",
+    "next": "15.5.22",
     "ollama": "^0.6.3",
-    "openai": "^6.45.0",
     "react": "19.2.1",
     "react-dom": "19.2.1",
     "server-only": "^0.0.1",
@@ -26,12 +27,16 @@
     "tesseract.js": "^5.1.1"
   },
   "devDependencies": {
+    "@eslint/eslintrc": "^3.3.6",
     "@tailwindcss/postcss": "^4.0.0",
     "@types/node": "^22.10.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^15.5.22",
     "tailwindcss": "^4.0.0",
-    "typescript": "^5.7.0"
+    "typescript": "^5.7.0",
+    "vitest": "^4.1.10"
   },
   "overrides": {
     "jwks-rsa": {
