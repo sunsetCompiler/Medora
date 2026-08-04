@@ -4,6 +4,7 @@ import { QueryClientProvider, QueryClient } from '@tanstack/react-query';
 import { Stack, router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { View, ActivityIndicator, Linking, AppState, type AppStateStatus } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import 'react-native-reanimated';
 import '../global.css';
 
@@ -253,7 +254,16 @@ export default function RootLayout() {
   }
 
   return (
-    <QueryClientProvider client={queryClient}>
+    // Required for useSafeAreaInsets() (used by the bottom tab bar —
+    // see app/(tabs)/_layout.tsx — and any SafeAreaView elsewhere in
+    // the tree) to report real, live device insets instead of falling
+    // back to react-native-safe-area-context's static initial-frame
+    // fallback, which isn't guaranteed to be accurate on Android edge-
+    // to-edge (the whole reason this provider is here: without it, the
+    // tab bar height fix below can't reliably know how tall the
+    // system's gesture/3-button/2-button navigation bar actually is).
+    <SafeAreaProvider>
+      <QueryClientProvider client={queryClient}>
       <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
         <ErrorBoundary>
         <Stack
@@ -330,6 +340,7 @@ export default function RootLayout() {
         </ErrorBoundary>
         <StatusBar style="auto" />
       </ThemeProvider>
-    </QueryClientProvider>
+      </QueryClientProvider>
+    </SafeAreaProvider>
   );
 }

@@ -1,12 +1,36 @@
 import { Redirect, Tabs } from 'expo-router';
 import { Platform, Text } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { House, Upload, History, Settings, Sparkles, Heart, Users } from 'lucide-react-native';
 
 import { useAuthStore, useUserRole } from '@/lib/stores/auth-store';
 
+// The tab bar's own top padding and "content" height (icons + label,
+// excluding whatever the device's bottom safe-area inset adds) — held
+// constant so the icons/labels always render in the same visual
+// position, regardless of how tall the system nav bar underneath
+// turns out to be. TAB_BAR_BASE_HEIGHT/BASE_PADDING_BOTTOM are exactly
+// the OLD hardcoded height/paddingBottom values (78/0 on iOS, 60/6 on
+// Android) with the platform's *typical* safe-area inset already
+// backed out of them — see PR description for the derivation — so
+// that on the common case (an iPhone with a home indicator; the
+// legacy/emulator zero-inset Android case) this reproduces today's
+// exact pixel values. `insets.bottom` supplies however much MORE (or
+// less) clearance THIS specific device actually needs on top of that:
+// 0 on an iPhone with a physical Home button, ~16-24 on Android
+// gesture nav, ~48 on Android 3-button/2-button nav — instead of a
+// single guessed constant that can only ever be correct for one of
+// those at a time.
+const TAB_BAR_PADDING_TOP = 6;
+const TAB_BAR_BASE_HEIGHT = Platform.OS === 'ios' ? 44 : 60;
+const TAB_BAR_BASE_PADDING_BOTTOM = Platform.OS === 'ios' ? 0 : 6;
+
 export default function TabLayout() {
   const user = useAuthStore((s) => s.user);
   const role = useUserRole();
+  const insets = useSafeAreaInsets();
+  const tabBarPaddingBottom = TAB_BAR_BASE_PADDING_BOTTOM + insets.bottom;
+  const tabBarHeight = TAB_BAR_BASE_HEIGHT + insets.bottom;
 
   if (!user) {
     return <Redirect href="/(auth)/login" />;
@@ -29,9 +53,9 @@ export default function TabLayout() {
           backgroundColor: '#FFFFFF',
           borderTopColor: '#e5e5e5',
           borderTopWidth: 0.5,
-          height: Platform.OS === 'ios' ? 78 : 60,
-          paddingTop: 6,
-          paddingBottom: Platform.OS === 'ios' ? 0 : 6,
+          height: tabBarHeight,
+          paddingTop: TAB_BAR_PADDING_TOP,
+          paddingBottom: tabBarPaddingBottom,
         },
         tabBarLabelStyle: { fontSize: 10.5, fontWeight: '600' },
         tabBarItemStyle: { paddingHorizontal: 0 },
