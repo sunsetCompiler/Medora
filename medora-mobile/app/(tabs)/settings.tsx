@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react';
 import { View, Text, Switch, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { User, Bell, LogOut, Eye, Users, CalendarClock, Mail, LayoutDashboard, HeartPulse } from 'lucide-react-native';
+import { User, Bell, LogOut, Eye, Users, CalendarClock, Mail, LayoutDashboard, HeartPulse, FlaskConical } from 'lucide-react-native';
 
 import { useAuthStore, useUserRole } from '@/lib/stores/auth-store';
 import { useAccessibilityStore } from '@/lib/stores/accessibility-store';
+import { useIsDeveloper } from '@/lib/hooks/use-developer-status';
 import { signOutAndClearSession } from '@/lib/auth/session';
 import {
   getUserProfile,
@@ -14,12 +15,14 @@ import {
 } from '@/lib/firebase/firestore';
 import { ROLE_COPY } from '@/lib/types/roles';
 import { Card, PageHeading, ListRow, Skeleton } from '@/components/ui';
+import { DeveloperRoleSwitcher } from '@/components/developer-role-switcher';
 
 export default function SettingsScreen() {
   const user = useAuthStore((s) => s.user);
   const role = useUserRole();
   const accessibilityMode = useAccessibilityStore((s) => s.isEnabled);
   const setAccessibilityMode = useAccessibilityStore((s) => s.setEnabled);
+  const isDeveloper = useIsDeveloper();
 
   const [preferences, setPreferences] = useState<ReminderPreferences | null>(null);
 
@@ -121,6 +124,29 @@ export default function SettingsScreen() {
             </>
           )}
         </Card>
+
+        {isDeveloper && (
+          <Card className="mt-4">
+            <View className="flex-row items-center gap-2">
+              <FlaskConical size={18} color="#171717" />
+              <Text className="text-[15px] font-semibold text-neutral-900">Developer Tools</Text>
+            </View>
+            <Text className="mt-1 text-[13px] text-neutral-500">
+              Switch your account&apos;s active role to test or review each experience. Only visible on
+              whitelisted developer/reviewer accounts.
+            </Text>
+            <View className="mt-4">
+              <DeveloperRoleSwitcher />
+            </View>
+            <View className="mt-3">
+              <ListRow
+                icon={Eye}
+                label="Open Reviewer Mode"
+                onPress={() => router.push('/reviewer-mode')}
+              />
+            </View>
+          </Card>
+        )}
 
         <View className="mt-4">
           <ListRow

@@ -335,6 +335,7 @@ export default function RootLayout() {
           <Stack.Screen name="connect-patient" options={{ title: 'Connect to a Patient' }} />
           <Stack.Screen name="invite/[id]" options={{ title: 'Invitation', presentation: 'modal' }} />
           <Stack.Screen name="emergency-profile" options={{ title: 'Emergency Profile' }} />
+          <Stack.Screen name="reviewer-mode" options={{ title: 'Reviewer Mode' }} />
           <Stack.Screen name="profile" options={{ title: 'Profile' }} />
         </Stack>
         </ErrorBoundary>
