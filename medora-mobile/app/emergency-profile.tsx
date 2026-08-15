@@ -5,6 +5,7 @@ import { HeartPulse } from 'lucide-react-native';
 
 import { useAuthStore } from '@/lib/stores/auth-store';
 import { getEmergencyProfile, updateEmergencyProfile, type EmergencyProfile } from '@/lib/firebase/firestore';
+import { normalizePhoneDigits, isValidIndianMobile } from '@/lib/validation';
 import { Card, TextField, Button, ErrorBanner } from '@/components/ui';
 
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
@@ -31,6 +32,20 @@ export default function EmergencyProfileScreen() {
 
   async function handleSave() {
     if (!user) return;
+
+    // Both phone fields are optional (blank = "no contact recorded"),
+    // but any value entered must be a valid 10-digit Indian mobile
+    // number — never save something that can't actually be dialed.
+    for (const [label, value] of [
+      ['Emergency contact phone', profile.emergencyContactPhone],
+      ['Primary doctor phone', profile.primaryDoctorPhone],
+    ] as const) {
+      if (value && !isValidIndianMobile(value)) {
+        setError(`${label} must be exactly 10 digits (e.g. 98765 43210).`);
+        return;
+      }
+    }
+
     setSaving(true);
     setError('');
     try {
@@ -85,13 +100,13 @@ export default function EmergencyProfileScreen() {
         <Card className="mt-4 gap-4">
           <Text className="text-[15px] font-semibold text-neutral-900">Emergency contact</Text>
           <TextField label="Name" value={profile.emergencyContactName ?? ''} onChangeText={(v) => set('emergencyContactName', v)} placeholder="e.g. Priya Sharma" returnKeyType="next" />
-          <TextField label="Phone" value={profile.emergencyContactPhone ?? ''} onChangeText={(v) => set('emergencyContactPhone', v)} placeholder="e.g. +91 98765 43210" keyboardType="phone-pad" returnKeyType="done" />
+          <TextField label="Phone" value={profile.emergencyContactPhone ?? ''} onChangeText={(v) => set('emergencyContactPhone', normalizePhoneDigits(v))} placeholder="e.g. 98765 43210" keyboardType="phone-pad" returnKeyType="done" />
         </Card>
 
         <Card className="mt-4 gap-4">
           <Text className="text-[15px] font-semibold text-neutral-900">Primary doctor</Text>
           <TextField label="Name" value={profile.primaryDoctorName ?? ''} onChangeText={(v) => set('primaryDoctorName', v)} placeholder="e.g. Dr. Mehta" returnKeyType="next" />
-          <TextField label="Phone" value={profile.primaryDoctorPhone ?? ''} onChangeText={(v) => set('primaryDoctorPhone', v)} placeholder="e.g. +91 98765 43210" keyboardType="phone-pad" returnKeyType="done" />
+          <TextField label="Phone" value={profile.primaryDoctorPhone ?? ''} onChangeText={(v) => set('primaryDoctorPhone', normalizePhoneDigits(v))} placeholder="e.g. 98765 43210" keyboardType="phone-pad" returnKeyType="done" />
         </Card>
 
         <Card className="mt-4 gap-4">

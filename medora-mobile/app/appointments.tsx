@@ -124,7 +124,12 @@ export default function AppointmentsScreen() {
   const [form, setForm] = useState<FormState>(blankForm());
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const [uploadingAttachment, setUploadingAttachment] = useState(false);
+  // Which picker is mid-upload — 'image' | 'pdf' | null. A single
+  // shared boolean made BOTH buttons render as loading/disabled at the
+  // same time while either upload ran, which read as "tapping Add Photo
+  // also triggers Add PDF" (and vice versa). Tracking the kind means
+  // only the button that was actually tapped shows the loading state.
+  const [uploadingAttachment, setUploadingAttachment] = useState<'image' | 'pdf' | null>(null);
   const [rescheduling, setRescheduling] = useState<Appointment | null>(null);
   const [confirmingReschedule, setConfirmingReschedule] = useState(false);
   const [rescheduleDate, setRescheduleDate] = useState(toIsoDate(new Date()));
@@ -195,7 +200,7 @@ export default function AppointmentsScreen() {
     const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
     if (result.canceled || !result.assets[0]) return;
 
-    setUploadingAttachment(true);
+    setUploadingAttachment('image');
     try {
       const asset = result.assets[0];
       const name = asset.fileName || `photo-${Date.now()}.jpg`;
@@ -208,7 +213,7 @@ export default function AppointmentsScreen() {
     } catch {
       setError('Could not upload that image. Please try again.');
     } finally {
-      setUploadingAttachment(false);
+      setUploadingAttachment(null);
     }
   }
 
@@ -217,7 +222,7 @@ export default function AppointmentsScreen() {
     const result = await DocumentPicker.getDocumentAsync({ type: 'application/pdf' });
     if (result.canceled || !result.assets[0]) return;
 
-    setUploadingAttachment(true);
+    setUploadingAttachment('pdf');
     try {
       const asset = result.assets[0];
       const tempId = form.editingId ?? 'draft';
@@ -229,7 +234,7 @@ export default function AppointmentsScreen() {
     } catch {
       setError('Could not upload that file. Please try again.');
     } finally {
-      setUploadingAttachment(false);
+      setUploadingAttachment(null);
     }
   }
 
@@ -504,7 +509,7 @@ export default function AppointmentsScreen() {
                     label="Add Photo"
                     variant="secondary"
                     size="md"
-                    loading={uploadingAttachment}
+                    loading={uploadingAttachment === 'image'}
                     icon={<ImageIcon size={15} color="#171717" />}
                     onPress={handlePickImage}
                   />
@@ -514,7 +519,7 @@ export default function AppointmentsScreen() {
                     label="Add PDF"
                     variant="secondary"
                     size="md"
-                    loading={uploadingAttachment}
+                    loading={uploadingAttachment === 'pdf'}
                     icon={<Paperclip size={15} color="#171717" />}
                     onPress={handlePickDocument}
                   />

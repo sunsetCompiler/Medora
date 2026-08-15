@@ -3,7 +3,7 @@ import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native
 import { QueryClientProvider, QueryClient } from '@tanstack/react-query';
 import { Stack, router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { View, ActivityIndicator, Linking, AppState, type AppStateStatus } from 'react-native';
+import { View, ActivityIndicator, AppState, type AppStateStatus } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import 'react-native-reanimated';
 import '../global.css';
@@ -22,14 +22,9 @@ import { hasCompletedOnboarding } from '@/lib/onboarding-storage';
 import { getPendingInvitationsForEmail } from '@/lib/firebase/caregiverInvitations';
 import { ensureUserEmailIndexed } from '@/lib/firebase/firestore';
 import { registerPushToken } from '@/lib/notifications/push-token';
-import {
-  registerForNotifications,
-  attachNotificationResponseHandler,
-} from '@/lib/notifications/schedule-reminders';
-import {
-  registerAppointmentNotificationCategories,
-  attachAppointmentResponseHandler,
-} from '@/lib/notifications/appointment-reminders';
+import { registerForNotifications } from '@/lib/notifications/schedule-reminders';
+import { registerAppointmentNotificationCategories } from '@/lib/notifications/appointment-reminders';
+import { attachNotificationResponseRouter } from '@/lib/notifications/notification-router';
 
 export const unstable_settings = {
   anchor: '(tabs)',
@@ -143,21 +138,16 @@ export default function RootLayout() {
     registerForNotifications().catch(() => {});
     registerAppointmentNotificationCategories().catch(() => {});
 
-    const unsubscribeMedicine = attachNotificationResponseHandler((medicineId) => {
-      if (medicineId) {
-        router.push({ pathname: '/medicine/[id]', params: { id: medicineId } });
-      } else {
-        router.push('/notifications');
-      }
-    });
-
-    const unsubscribeAppointment = attachAppointmentResponseHandler((url) => {
-      Linking.openURL(url).catch(() => {});
-    });
+    // THE single notification-tap router for the whole app: reads
+    // data.screen for backend relationship-event pushes (routes to
+    // /family, /invitations, /caregiver-dashboard, /connect-patient),
+    // preserves medicine/appointment reminder behavior, and sends
+    // genuinely unknown payloads to the neutral home instead of the
+    // Reminders screen — see lib/notifications/notification-router.ts.
+    const unsubscribe = attachNotificationResponseRouter();
 
     return () => {
-      unsubscribeMedicine();
-      unsubscribeAppointment();
+      unsubscribe();
     };
   }, []);
 

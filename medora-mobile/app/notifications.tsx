@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
-import { View, Text, ScrollView } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { View, Text, ScrollView, Linking, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Bell, BellOff } from 'lucide-react-native';
+import { Bell, BellOff, Settings as SettingsIcon } from 'lucide-react-native';
 
+import { useAuthStore } from '@/lib/stores/auth-store';
 import { useMedicationStore } from '@/lib/stores/medication-store';
 import {
   requestNotificationPermission,
@@ -10,41 +11,79 @@ import {
   cancelAllReminders,
   getScheduledReminders,
 } from '@/lib/notifications/schedule-reminders';
-import { Card, Button, ReadingText } from '@/components/ui';
+import { Card, Button, ReadingText, ErrorBanner } from '@/components/ui';
 
 export default function NotificationsScreen() {
-  const { medicines, schedule } = useMedicationStore();
+  const user = useAuthStore((s) => s.user);
+  const { medicines, loadMedicines } = useMedicationStore();
   const [enabled, setEnabled] = useState(false);
   const [count, setCount] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [permissionDenied, setPermissionDenied] = useState(false);
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
     const scheduled = await getScheduledReminders();
     setCount(scheduled.length);
     setEnabled(scheduled.length > 0);
-  }
-
-  useEffect(() => {
-    refresh();
   }, []);
 
+  useEffect(() => {
+    refresh().catch(() => {});
+    // This screen can be reached directly (deep link, notification
+    // tap) before the Home tab ever mounts, in which case the
+    // medication store is still empty and "Enable reminders" would
+    // schedule nothing — pull the user's real medicines so enabling
+    // has something to schedule.
+    if (user && medicines.length === 0) {
+      loadMedicines(user.uid).catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user]);
+
   async function handleEnable() {
+    setError('');
+    setPermissionDenied(false);
     setLoading(true);
     try {
+      // Ensure the store holds this person's actual medicines before
+      // scheduling (see the mount effect above).
+      if (user && useMedicationStore.getState().medicines.length === 0) {
+        await loadMedicines(user.uid);
+      }
+
       const granted = await requestNotificationPermission();
-      if (!granted) return;
-      await scheduleReminders(medicines, schedule);
+      if (!granted) {
+        // Once the OS permission is permanently denied, requesting
+        // again returns "denied" without showing a dialog — the button
+        // used to silently do nothing. Explain why and offer the
+        // device-settings door instead.
+        setPermissionDenied(true);
+        setError(
+          'Notifications are turned off for Medora. Enable them in your device settings to receive reminders.'
+        );
+        return;
+      }
+
+      const state = useMedicationStore.getState();
+      await scheduleReminders(state.medicines, state.schedule);
       await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not enable reminders. Please try again.');
     } finally {
       setLoading(false);
     }
   }
 
   async function handleDisable() {
+    setError('');
+    setPermissionDenied(false);
     setLoading(true);
     try {
       await cancelAllReminders();
       await refresh();
+    } catch {
+      setError('Could not turn off reminders. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -80,6 +119,22 @@ export default function NotificationsScreen() {
               onPress={enabled ? handleDisable : handleEnable}
             />
           </View>
+
+          {error ? (
+            <View className="mt-4 w-full gap-3">
+              <ErrorBanner message={error} />
+              {permissionDenied && (
+                <Pressable
+                  onPress={() => Linking.openSettings().catch(() => {})}
+                  className="flex-row items-center justify-center gap-2 rounded-full border border-neutral-300 bg-white px-5 py-3 active:bg-neutral-50"
+                  accessibilityRole="button"
+                >
+                  <SettingsIcon size={16} color="#171717" />
+                  <Text className="text-[15px] font-semibold text-neutral-900">Open device settings</Text>
+                </Pressable>
+              )}
+            </View>
+          ) : null}
         </Card>
 
       </ScrollView>

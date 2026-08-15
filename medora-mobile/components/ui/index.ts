@@ -17,4 +17,5 @@ export * from './chat-bubble';
 export * from './suggestion-card';
 export * from './date-stepper';
 export * from './time-stepper';
+export * from './calendar-picker';
 export * from './cached-image';

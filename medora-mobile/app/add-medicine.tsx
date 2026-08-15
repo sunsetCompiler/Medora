@@ -1,16 +1,31 @@
 import { useEffect, useState } from 'react';
-import { View, Text, Pressable, ScrollView, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, Pressable, ScrollView, ActivityIndicator, KeyboardAvoidingView, Platform, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import * as Crypto from 'expo-crypto';
-import { Search, Check } from 'lucide-react-native';
+import { Search, Check, CalendarDays } from 'lucide-react-native';
 
 import { useAuthStore } from '@/lib/stores/auth-store';
 import { useMedicationStore } from '@/lib/stores/medication-store';
 import { searchMedicines } from '@/lib/api/medicines';
-import { toIsoDate } from '@/components/ui/date-stepper';
+import { isValidDosage } from '@/lib/validation';
 import type { MedicineRecord, Medicine, RecurrencePattern } from '@/lib/api/types';
-import { Card, TextField, Button, ErrorBanner, DateStepper, SuccessOverlay } from '@/components/ui';
+import { Card, TextField, Button, ErrorBanner, CalendarPicker, SuccessOverlay } from '@/components/ui';
+
+function toIsoDate(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate()
+  ).padStart(2, '0')}`;
+}
+
+function formatFriendlyDate(iso: string): string {
+  const [yy, mm, dd] = iso.split('-').map(Number);
+  return new Date(yy, mm - 1, dd).toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
 
 type RecurrenceOption =
   | 'daily'
@@ -83,6 +98,7 @@ export default function AddMedicineScreen() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [showSuccess, setShowSuccess] = useState(false);
+  const [calendarFor, setCalendarFor] = useState<'start' | 'end' | null>(null);
 
   useEffect(() => {
     if (selected || query.trim().length < 2) {
@@ -139,17 +155,8 @@ export default function AddMedicineScreen() {
     }
   }
 
-  async function handleSave() {
+  async function saveMedicine() {
     if (!user || !selected) return;
-    if (!dosage.trim()) {
-      setError('Please enter a dosage (e.g. "1 tablet").');
-      return;
-    }
-    if (recurrenceOption !== 'asNeeded' && selectedTimes.length === 0) {
-      setError('Please choose at least one time.');
-      return;
-    }
-
     setError('');
     setSaving(true);
     try {
@@ -181,6 +188,38 @@ export default function AddMedicineScreen() {
     } finally {
       setSaving(false);
     }
+  }
+
+  function handleSave() {
+    if (!user || !selected) return;
+    if (!isValidDosage(dosage)) {
+      setError('Please enter a valid dosage greater than zero (e.g. "1 tablet" or "500mg").');
+      return;
+    }
+    if (recurrenceOption !== 'asNeeded' && selectedTimes.length === 0) {
+      setError('Please choose at least one time.');
+      return;
+    }
+
+    // The exact same medicine is already on the list — warn before
+    // adding a duplicate, but still allow an intentional re-add (e.g.
+    // a refill with a different duration) rather than blocking it.
+    const existing = useMedicationStore
+      .getState()
+      .medicines.find((m) => m.name.trim().toLowerCase() === selected.name.trim().toLowerCase());
+    if (existing) {
+      Alert.alert(
+        'Already in your medicines',
+        `${selected.name} is already on your list. Add it again?`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Add anyway', onPress: () => void saveMedicine() },
+        ]
+      );
+      return;
+    }
+
+    void saveMedicine();
   }
 
   return (
@@ -271,9 +310,45 @@ export default function AddMedicineScreen() {
                 </View>
               </View>
 
-              <DateStepper label="Start date" isoDate={startDate} onChange={setStartDate} />
+              <View>
+                <Text className="mb-1.5 text-[13px] font-medium text-neutral-700">Start date</Text>
+                <Pressable
+                  onPress={() => setCalendarFor('start')}
+                  accessibilityRole="button"
+                  accessibilityLabel="Choose start date"
+                  className="flex-row items-center justify-between rounded-2xl border border-neutral-200 bg-white px-4 py-3.5"
+                >
+                  <Text className="text-[15px] text-neutral-900">{formatFriendlyDate(startDate)}</Text>
+                  <CalendarDays size={17} color="#737373" />
+                </Pressable>
+              </View>
               {!isLifetime && (
-                <DateStepper label="End date" isoDate={endDate} onChange={setEndDate} minIsoDate={startDate} />
+                <View>
+                  <Text className="mb-1.5 text-[13px] font-medium text-neutral-700">End date</Text>
+                  <Pressable
+                    onPress={() => setCalendarFor('end')}
+                    accessibilityRole="button"
+                    accessibilityLabel="Choose end date"
+                    className="flex-row items-center justify-between rounded-2xl border border-neutral-200 bg-white px-4 py-3.5"
+                  >
+                    <Text className="text-[15px] text-neutral-900">{formatFriendlyDate(endDate)}</Text>
+                    <CalendarDays size={17} color="#737373" />
+                  </Pressable>
+                </View>
+              )}
+
+              {calendarFor && (
+                <CalendarPicker
+                  visible
+                  isoDate={calendarFor === 'start' ? startDate : endDate}
+                  minIsoDate={calendarFor === 'end' ? startDate : undefined}
+                  onSelect={(iso) => {
+                    if (calendarFor === 'start') setStartDate(iso);
+                    else setEndDate(iso);
+                    setCalendarFor(null);
+                  }}
+                  onClose={() => setCalendarFor(null)}
+                />
               )}
 
               <View>

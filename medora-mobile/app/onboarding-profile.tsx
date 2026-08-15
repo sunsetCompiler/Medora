@@ -6,6 +6,7 @@ import { Timestamp } from 'firebase/firestore';
 import { UserRound, Phone, BellRing, Eye, PartyPopper, Pill } from 'lucide-react-native';
 
 import { useAuthStore } from '@/lib/stores/auth-store';
+import { normalizePhoneDigits } from '@/lib/validation';
 import { updateDisplayName } from '@/lib/firebase/auth';
 import { updateUserProfileFields, updateEmergencyProfile, markOnboardingCompletedInProfile } from '@/lib/firebase/firestore';
 import { acceptCaregiverInvitation } from '@/lib/firebase/caregiverInvitations';
@@ -94,9 +95,15 @@ export default function OnboardingProfileScreen() {
     if (step === 'emergency' && (contactName.trim() || contactPhone.trim())) {
       setSaving(true);
       try {
+        // Same digit-normalization as the Emergency Profile screen
+        // (lib/validation.ts) so "+91 98765 43210" is stored as the
+        // same clean 10-digit value regardless of which screen entered
+        // it — never a mix of formatted and raw formats in one field.
         await updateEmergencyProfile(user.uid, {
           emergencyContactName: contactName.trim() || undefined,
-          emergencyContactPhone: contactPhone.trim() || undefined,
+          emergencyContactPhone: contactPhone.trim()
+            ? normalizePhoneDigits(contactPhone)
+            : undefined,
         });
       } catch {
         // Non-fatal — can be filled in later from the Emergency Profile screen.

@@ -5,6 +5,7 @@ import { Mail, User as UserIcon, Pencil, Check, X, ShieldAlert, ShieldCheck } fr
 
 import { useAuthStore } from '@/lib/stores/auth-store';
 import { updateDisplayName, resendVerificationEmail, refreshEmailVerificationStatus } from '@/lib/firebase/auth';
+import { isValidProfileName } from '@/lib/validation';
 import { Card, TextField, ErrorBanner, Button } from '@/components/ui';
 
 export default function ProfileScreen() {
@@ -64,8 +65,8 @@ export default function ProfileScreen() {
 
   async function handleSave() {
     const trimmed = name.trim();
-    if (!trimmed) {
-      setError('Please enter a name.');
+    if (!isValidProfileName(trimmed)) {
+      setError('Please enter a valid name (letters, spaces, hyphens, apostrophes, and periods only).');
       return;
     }
 

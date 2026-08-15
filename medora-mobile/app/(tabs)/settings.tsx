@@ -47,6 +47,14 @@ export default function SettingsScreen() {
 
   const isProfessionalCaregiver = role === 'caregiver';
   const showsOwnHealthRows = !isProfessionalCaregiver;
+  // Patients receive/approve connection requests — they don't initiate
+  // them. "Connect to a Patient" is the requester-side entry point
+  // (family member / professional caregiver asking to connect to
+  // someone else), so it's hidden for the patient role to avoid the
+  // directional confusion. A patient's own side of this workflow lives
+  // in "Family & Caregivers" (invite someone / review incoming
+  // requests) and "My Invitations".
+  const isPatient = role === 'patient';
 
   return (
     <SafeAreaView className="flex-1 bg-canvas" edges={['top', 'left', 'right']}>
@@ -78,7 +86,9 @@ export default function SettingsScreen() {
             label={isProfessionalCaregiver ? 'My Patients' : 'People I Support'}
             onPress={() => router.push('/caregiver-dashboard')}
           />
-          <ListRow icon={Users} label="Connect to a Patient" onPress={() => router.push('/connect-patient')} />
+          {!isPatient && (
+            <ListRow icon={Users} label="Connect to a Patient" onPress={() => router.push('/connect-patient')} />
+          )}
         </View>
 
         <Card className="mt-4">

@@ -20,8 +20,9 @@ function reminderId(appointmentId: string, label: string): string {
 /**
  * Registers the "Join Appointment" notification action once. Safe to
  * call repeatedly (Android/iOS both just overwrite the category
- * definition). The actual tap handling lives in
- * attachAppointmentResponseHandler() below.
+ * definition). The actual tap handling lives in the app's centralized
+ * notification router (lib/notifications/notification-router.ts),
+ * which opens the meeting link carried in the notification payload.
  */
 export async function registerAppointmentNotificationCategories(): Promise<void> {
   await Notifications.setNotificationCategoryAsync(JOIN_CATEGORY_ID, [
@@ -158,25 +159,4 @@ export async function scheduleAppointmentReminders(appointment: Appointment): Pr
 /** Cancels an appointment's reminders — call when the appointment is deleted or cancelled. */
 export async function removeAppointmentReminders(appointmentId: string): Promise<void> {
   await cancelAppointmentReminders(appointmentId);
-}
-
-/**
- * Wires up tapping "Join Appointment" (or the notification body, for
- * online appointments with a link) to actually open the meeting link.
- * Separate from attachNotificationResponseHandler in schedule-
- * reminders.ts (which handles medicine reminders via medicineId) —
- * both handlers are attached from the root layout; this one only acts
- * when the response payload has a meetingLink, so the two never
- * conflict.
- */
-export function attachAppointmentResponseHandler(onOpenLink: (url: string) => void): () => void {
-  const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
-    const data = response.notification.request.content.data as
-      | { meetingLink?: string }
-      | undefined;
-    if (data?.meetingLink) {
-      onOpenLink(data.meetingLink);
-    }
-  });
-  return () => subscription.remove();
 }

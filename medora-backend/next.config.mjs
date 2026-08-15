@@ -15,7 +15,24 @@ const nextConfig = {
   // files won't be included in the deployed function bundle.
   outputFileTracingIncludes: {
     "/api/medicines/search": ["./data/processed/**"],
-    "/api/ocr/extract": ["./node_modules/@tesseract.js-data/**"],
+    // tesseract.js-core ships Emscripten loader .js files AND the
+    // matching .wasm binaries; the loader locates the .wasm at RUNTIME
+    // via a path relative to its own __dirname (tesseract.js-core reads
+    // e.g. tesseract-core-simd-lstm.wasm next to tesseract-core-simd-lstm.js),
+    // so Next's static tracer only picks up the .js files. Without the
+    // .wasm files in the serverless bundle, loading the core aborts with
+    // ENOENT inside the worker thread, which tesseract.js v5 turns into
+    // an unhandled 'error' -> whole function process crashes -> Netlify
+    // returns HTTP 502. Declaring the whole package dir ships the .wasm
+    // binaries at the exact path the loader reads.
+    "/api/ocr/extract": [
+      "./node_modules/@tesseract.js-data/**",
+      "./node_modules/tesseract.js-core/**",
+    ],
+    "/api/warmup": [
+      "./node_modules/@tesseract.js-data/**",
+      "./node_modules/tesseract.js-core/**",
+    ],
   },
 };
 

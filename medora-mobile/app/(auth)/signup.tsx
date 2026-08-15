@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Link, router } from 'expo-router';
 
 import { signUpWithEmail } from '@/lib/firebase/auth';
+import { isValidProfileName } from '@/lib/validation';
 import { updateUserProfileFields } from '@/lib/firebase/firestore';
 import { getPendingRole, clearPendingRole } from '@/lib/pending-role';
 import { getPendingInvite } from '@/lib/pending-invite';
@@ -45,6 +46,10 @@ export default function SignUpScreen() {
   async function handleSignUp() {
     if (!name.trim() || !email.trim() || !password) {
       setError('Fill in your name, email, and password.');
+      return;
+    }
+    if (!isValidProfileName(name)) {
+      setError('Please enter a valid name (letters, spaces, hyphens, apostrophes, and periods only).');
       return;
     }
     if (password.length < 6) {

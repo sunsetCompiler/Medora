@@ -35,6 +35,12 @@ function toFriendlyAuthError(err: unknown): Error {
       return new Error("Please enter a valid email address.");
     case "auth/too-many-requests":
       return new Error("Too many attempts. Please wait a moment and try again.");
+    case "auth/quota-exceeded":
+      return new Error("Email sending is temporarily unavailable. Please try again in a few minutes.");
+    case "auth/operation-not-allowed":
+      return new Error("Email verification isn't available for this account right now.");
+    case "auth/unauthorized-continue-uri":
+      return new Error("The verification link couldn't be created. Please try again.");
     case "auth/network-request-failed":
       return new Error("You appear to be offline. Please check your connection and try again.");
     default:
@@ -53,8 +59,16 @@ export async function signUpWithEmail(
     await createUserProfile(credential.user.uid, { email, displayName });
     // Fire-and-forget — a failed verification email shouldn't block
     // account creation; the person can request another one from
-    // Profile at any time via resendVerificationEmail below.
-    sendEmailVerification(credential.user).catch(() => {});
+    // Profile at any time via resendVerificationEmail below. The
+    // failure is logged (not swallowed) so a silent "no email ever
+    // arrived" is diagnosable instead of faking success; the Profile
+    // resend surfaces the real reason to the user.
+    sendEmailVerification(credential.user).catch((err) => {
+      console.warn(
+        "[medora] Initial verification email failed to send:",
+        (err as AuthError)?.code ?? (err instanceof Error ? err.message : err)
+      );
+    });
     return credential.user;
   } catch (err) {
     throw toFriendlyAuthError(err);

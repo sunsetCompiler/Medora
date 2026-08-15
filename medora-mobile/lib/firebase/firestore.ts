@@ -58,10 +58,36 @@ function toFriendlyError(err: unknown): Error {
   }
 }
 
+/**
+ * Recursively replaces `undefined` field values with `null` so
+ * setDoc()/updateDoc() never throw "Unsupported field value:
+ * undefined" — the Firestore SDK rejects undefined field values
+ * outright (the appointment/onboarding forms send optional fields as
+ * `|| undefined` when unset). Plain objects and arrays are rebuilt
+ * field-by-field; everything else passes through untouched — a JSON
+ * round-trip would destroy Firestore value objects, most importantly
+ * `serverTimestamp()` (serialized to a literal `{_methodName:
+ * "serverTimestamp"}` map instead of staying a FieldValue sentinel,
+ * which the SDK recognizes via instanceof, not by that key).
+ */
 function removeUndefined<T>(value: T): T {
-  return JSON.parse(
-    JSON.stringify(value, (_, v) => (v === undefined ? null : v))
-  );
+  if (value === undefined) return null as unknown as T;
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    return value.map((v) => removeUndefined(v)) as unknown as T;
+  }
+
+  // Non-plain objects (Date, Timestamp, FieldValue sentinels like
+  // serverTimestamp(), GeoPoint, custom class instances, ...) must be
+  // handed to Firestore untouched — only undefined needs replacing.
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return value;
+
+  const out: Record<string, unknown> = {};
+  for (const [key, v] of Object.entries(value)) {
+    out[key] = removeUndefined(v);
+  }
+  return out as T;
 }
 
 /**
@@ -553,7 +579,17 @@ export async function getAppointments(uid: string): Promise<Appointment[]> {
 
 export async function addAppointment(uid: string, appointment: Appointment): Promise<void> {
   try {
-    await setDoc(doc(firestore, "users", uid, "appointments", appointment.id), appointment);
+    await setDoc(
+      doc(firestore, "users", uid, "appointments", appointment.id),
+      // The appointment form builds its payload with optional fields
+      // explicitly `undefined` when unset (followUp, travelMinutes,
+      // meetingLink, ...) — the Firestore SDK REJECTS setDoc() calls
+      // containing an `undefined` field value with
+      // "Unsupported field value: undefined", which made every save
+      // without a follow-up fail outright. removeUndefined (undefined
+      // -> null) is the same convention the medicine writes below use.
+      removeUndefined(appointment)
+    );
   } catch (err) {
     throw toFriendlyError(err);
   }
@@ -566,7 +602,7 @@ export async function updateAppointment(
   changes: Partial<Appointment>
 ): Promise<void> {
   try {
-    await setDoc(doc(firestore, "users", uid, "appointments", appointmentId), changes, {
+    await setDoc(doc(firestore, "users", uid, "appointments", appointmentId), removeUndefined(changes), {
       merge: true,
     });
   } catch (err) {
@@ -756,7 +792,15 @@ export async function getEmergencyProfile(uid: string): Promise<EmergencyProfile
 
 export async function updateEmergencyProfile(uid: string, changes: Partial<EmergencyProfile>): Promise<void> {
   try {
-    await setDoc(doc(firestore, "users", uid, "emergency", "profile"), changes, { merge: true });
+    // Onboarding's emergency step sends fields as `|| undefined` when
+    // left empty — the Firestore SDK rejects setDoc() with an
+    // `undefined` field value, so without this sanitization that save
+    // path silently threw (and was caught as "non-fatal", losing the
+    // user's data). removeUndefined (undefined -> null) matches the
+    // convention used by the medicine/appointment writes above.
+    await setDoc(doc(firestore, "users", uid, "emergency", "profile"), removeUndefined(changes), {
+      merge: true,
+    });
   } catch (err) {
     throw toFriendlyError(err);
   }

@@ -335,35 +335,3 @@ export async function cancelRemindersForMedicine(medicineId: string): Promise<vo
 export async function getScheduledReminders() {
   return Notifications.getAllScheduledNotificationsAsync();
 }
-
-/**
- * Wires up "tap a reminder to open Medora" navigation. Returns an
- * unsubscribe function, meant to be called once from the root layout.
- * Also checks for a response that arrived while the app was fully
- * cold-started (killed, not backgrounded) from a notification tap,
- * since addNotificationResponseReceivedListener alone misses that case.
- * Grouped notifications (multiple medicines) have no single medicineId
- * to navigate to, so they fall back to the Reminders screen, same as
- * any other reminder without one.
- */
-export function attachNotificationResponseHandler(
-  onMedicineTapped: (medicineId: string | undefined) => void
-): () => void {
-  Notifications.getLastNotificationResponseAsync().then((response) => {
-    if (!response) return;
-    const data = response.notification.request.content.data as
-      | { medicineId?: string }
-      | undefined;
-    onMedicineTapped(data?.medicineId);
-    Notifications.clearLastNotificationResponseAsync().catch(() => {});
-  });
-
-  const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
-    const data = response.notification.request.content.data as
-      | { medicineId?: string }
-      | undefined;
-    onMedicineTapped(data?.medicineId);
-  });
-
-  return () => subscription.remove();
-}
